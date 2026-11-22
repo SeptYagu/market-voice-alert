@@ -134,6 +134,42 @@ QUnit.module('添加栏智能联想与建议测试 (S01–S17 矩阵)', (hooks) 
     t.equal(stXifa.status, '*ST');
   });
 
+  QUnit.test('完整当日快照补齐静态字典缺失的新股', (t) => {
+    const now = 1795307925510;
+    const smallIndex = createStockSearchIndex({ items: [
+      { c: 'sh600519', n: '贵州茅台', i: 'gzmt', p: 'guizhoumaotai' },
+      { c: 'sh603588', n: '高能环境', i: 'gnhj', p: 'gaonenghuanjing' },
+      { c: 'bj920268', n: 'N百迈科', b: '百迈科', i: 'nbmk', p: 'nbaimaike' }
+    ] }, {}, {});
+    const spotSnapshot = {
+      ok: true,
+      stale: false,
+      generatedAt: now,
+      ttlMs: 30000,
+      data: { universeComplete: true, items: [
+        { code: 'sh600519', name: '贵州茅台' },
+        { code: 'sh603588', name: '高能时代' },
+        { code: 'bj920268', name: '百迈科' },
+        { code: 'bj920025', name: '凯达重工', type: 'stock' }
+      ] }
+    };
+    for (const query of ['凯达重工', '920025', 'bj920025']) {
+      const result = searchStocks(query, { index: smallIndex, spotSnapshot, now });
+      t.equal(result.items[0]?.code, 'bj920025', `${query} 可找到新股`);
+      t.equal(result.items[0]?.name, '凯达重工');
+    }
+    const incomplete = { ...spotSnapshot, data: { ...spotSnapshot.data, universeComplete: false } };
+    t.equal(searchStocks('凯达重工', { index: smallIndex, spotSnapshot: incomplete, now }).total, 0,
+      '不完整快照不冒充股票全集');
+    t.equal(searchStocks('高能时代', { index: smallIndex, spotSnapshot, now }).items[0]?.name,
+      '高能时代', '更名后的当前名称可以检索并展示');
+    t.equal(searchStocks('高能环境', { index: smallIndex, spotSnapshot, now }).items[0]?.name,
+      '高能时代', '旧名称仍能找到当前股票');
+    t.equal(searchStocks('920268', { index: smallIndex, spotSnapshot, now }).items[0]?.name,
+      '百迈科', '临时 N 前缀失效后展示当前名称');
+    t.equal(smallIndex.items.length, 3, '静态字典本身不被改写');
+  });
+
   QUnit.test('B1 & C6: parseStatusFlag 与 parseBaseName 仅匹配后接中文的 N/C 状态前缀，不过度匹配英文名称', (t) => {
     // 真实状态名
     t.equal(parseStatusFlag('N新锐'), 'N');

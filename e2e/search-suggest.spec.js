@@ -10,6 +10,31 @@ test.describe('添加栏智能联想全链路', () => {
     await setupApiMocks(page);
   });
 
+  test('实时完整快照中的新股可按中文名找到', async ({ page }) => {
+    await page.route('**/api/cache/spot/latest**', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          stale: false,
+          generatedAt: Date.now(),
+          ttlMs: 30000,
+          data: {
+            universeComplete: true,
+            items: [{ code: 'bj920025', name: '凯达重工', type: 'stock' }]
+          }
+        })
+      });
+    });
+    await page.goto('http://127.0.0.1:5173/');
+    const input = page.locator('#code-input');
+    await input.fill('凯达重工');
+    const candidate = page.locator('#suggest-dropdown .suggest-item').filter({ hasText: '凯达重工' });
+    await expect(candidate).toBeVisible({ timeout: DEFAULT_TIMEOUT });
+    await expect(candidate.locator('.suggest-code')).toHaveText('BJ920025');
+  });
+
   test('输入拼音缩写 (gzmt) → 下拉联想显示贵州茅台 → Enter 提交添加', async ({ page }) => {
     await page.goto('http://127.0.0.1:5173/');
 

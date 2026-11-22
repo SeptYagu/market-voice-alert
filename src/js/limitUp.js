@@ -65,7 +65,7 @@ export function classifyWithBroken(items) {
   if (!Array.isArray(items)) return buckets;
   for (const it of items) {
     if (!it) continue;
-    if (isLimitUpBroken(it)) {
+    if (it.source === 'aktools-broken' || isLimitUpBroken(it)) {
       buckets.broken.push(it);
     } else {
       buckets[_bucketOf(it.limitUpCount)].push(it);

@@ -74,6 +74,7 @@ export function createSearchSuggestController(options = {}) {
       const res = await fetchFn('/api/cache/spot/latest');
       if (res.ok) {
         spotSnapshot = await res.json();
+        if (currentQuery && isOpen && dictionary) runSearch(currentQuery);
       }
     } catch {
       // 保留旧快照或置空

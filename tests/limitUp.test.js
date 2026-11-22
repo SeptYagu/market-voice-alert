@@ -220,6 +220,15 @@ QUnit.module('limitUp.isLimitUpBroken', () => {
 });
 
 QUnit.module('limitUp.classifyWithBroken', () => {
+  QUnit.test('炸板池来源优先于近涨停涨幅，旧数据仍按涨幅回退', (t) => {
+    const buckets = classifyWithBroken([
+      item({ code: 'sh600540', source: 'aktools-broken', changePercent: 9.9673, limitUpCount: 0 }),
+      item({ code: 'sh600541', source: 'aktools-limitUp', changePercent: 9.9673, limitUpCount: 1 }),
+      item({ code: 'sh600542', changePercent: 9.9673, limitUpCount: 1 })
+    ]);
+    t.deepEqual(buckets.broken.map((it) => it.code), ['sh600540']);
+    t.deepEqual(buckets['1'].map((it) => it.code), ['sh600541', 'sh600542']);
+  });
   QUnit.test('buckets broken (changePercent < threshold - 0.5) into "broken"', (t) => {
     const items = [
       item({ code: 'sh600519', name: 'A', changePercent: 10, limitUpCount: 1 }),
