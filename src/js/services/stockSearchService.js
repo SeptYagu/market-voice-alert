@@ -173,7 +173,7 @@ export function beijingDateKey(now = new Date()) {
 /**
  * 校验 /api/cache/spot/latest 封套有效性与时效 (需求 §4.3)
  */
-export function validateSpotSnapshot(json, now = Date.now()) {
+export function validateSpotSnapshot(json, now = Date.now(), { allowExpired = false } = {}) {
   if (!json || typeof json !== 'object') {
     return { valid: false, reason: '非法响应格式' };
   }
@@ -194,7 +194,7 @@ export function validateSpotSnapshot(json, now = Date.now()) {
   if (!ttlMs || ttlMs <= 0) {
     return { valid: false, reason: '缺失有效 ttlMs' };
   }
-  if (now - json.generatedAt > ttlMs) {
+  if (!allowExpired && now - json.generatedAt > ttlMs) {
     return { valid: false, reason: '快照已超过 TTL 窗口' };
   }
   // 必须是北京时间同一自然日
@@ -708,61 +708,62 @@ export function searchStocks(rawQuery, options = {}) {
         const flag = parseStatusFlag(it.name);
         if (flag) activeStatusMap.set(code, flag);
       }
-      // 静态字典会落后于新上市股票；完整的当日快照可补齐其名称和代码检索。
-      if (val.universeComplete) {
-        const liveNames = new Map();
-        for (const it of val.items) {
-          const code = String(it?.code || '').toLowerCase();
-          const name = typeof it?.name === 'string' ? it.name.trim() : '';
-          if (/^(sh|sz|bj)\d{6}$/.test(code) && name) liveNames.set(code, name);
-        }
-        const knownCodes = new Set(items.map((item) => item.code));
-        const updated = items.map((item) => {
-          const liveName = liveNames.get(item.code);
-          // 行情源的 XD/N/C 等临时简称可能截断；仅以普通现名覆盖已更名的静态条目。
-          if (item.type !== 'stock' || !liveName || parseStatusFlag(liveName)
-            || liveName === item.name) return item;
-          if (liveName === item.baseName) return { ...item, name: liveName };
-          return {
-            ...item,
-            name: liveName,
-            baseName: liveName,
-            initials: '',
-            pinyin: '',
-            baseInitials: '',
-            basePinyin: '',
-            aliases: [...item.aliases, {
-              name: item.name,
-              type: 'former',
-              initials: item.initials,
-              pinyin: item.pinyin
-            }]
-          };
-        });
-        const added = [];
-        for (const [code, name] of liveNames) {
-          if (knownCodes.has(code)) continue;
-          knownCodes.add(code);
-          const baseName = name.replace(/^(\*ST|ST|XD|XR|DR|N|C)(?=\s*[^\x20-\x7e])/i, '').trim() || name;
-          added.push({
-            code,
-            displayCode: code.toUpperCase(),
-            numCode: code.slice(2),
-            name,
-            baseName,
-            initials: '',
-            pinyin: '',
-            baseInitials: '',
-            basePinyin: '',
-            board: code.startsWith('bj') ? '北交所' : (code.startsWith('sh') ? '沪市' : '深市'),
-            type: 'stock',
-            aliases: []
-          });
-        }
-        items = updated.concat(added);
-      }
     } else {
       statusReason = val.reason;
+    }
+    // 报价状态须遵守 TTL；当日完整股票名单可用于名称检索直到当天结束。
+    const universe = val.valid ? val : validateSpotSnapshot(spotSnapshot, now, { allowExpired: true });
+    if (universe.valid && universe.universeComplete) {
+      const liveNames = new Map();
+      for (const it of universe.items) {
+        const code = String(it?.code || '').toLowerCase();
+        const name = typeof it?.name === 'string' ? it.name.trim() : '';
+        if (/^(sh|sz|bj)\d{6}$/.test(code) && name) liveNames.set(code, name);
+      }
+      const knownCodes = new Set(items.map((item) => item.code));
+      const updated = items.map((item) => {
+        const liveName = liveNames.get(item.code);
+        // 行情源的 XD/N/C 等临时简称可能截断；仅以普通现名覆盖已更名的静态条目。
+        if (item.type !== 'stock' || !liveName || parseStatusFlag(liveName)
+          || liveName === item.name) return item;
+        if (liveName === item.baseName) return { ...item, name: liveName };
+        return {
+          ...item,
+          name: liveName,
+          baseName: liveName,
+          initials: '',
+          pinyin: '',
+          baseInitials: '',
+          basePinyin: '',
+          aliases: [...item.aliases, {
+            name: item.name,
+            type: 'former',
+            initials: item.initials,
+            pinyin: item.pinyin
+          }]
+        };
+      });
+      const added = [];
+      for (const [code, name] of liveNames) {
+        if (knownCodes.has(code)) continue;
+        knownCodes.add(code);
+        const baseName = name.replace(/^(\*ST|ST|XD|XR|DR|N|C)(?=\s*[^\x20-\x7e])/i, '').trim() || name;
+        added.push({
+          code,
+          displayCode: code.toUpperCase(),
+          numCode: code.slice(2),
+          name,
+          baseName,
+          initials: '',
+          pinyin: '',
+          baseInitials: '',
+          basePinyin: '',
+          board: code.startsWith('bj') ? '北交所' : (code.startsWith('sh') ? '沪市' : '深市'),
+          type: 'stock',
+          aliases: []
+        });
+      }
+      items = updated.concat(added);
     }
   }
 

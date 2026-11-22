@@ -161,6 +161,13 @@ QUnit.module('添加栏智能联想与建议测试 (S01–S17 矩阵)', (hooks) 
     const incomplete = { ...spotSnapshot, data: { ...spotSnapshot.data, universeComplete: false } };
     t.equal(searchStocks('凯达重工', { index: smallIndex, spotSnapshot: incomplete, now }).total, 0,
       '不完整快照不冒充股票全集');
+    const expiredNow = now + 31000;
+    t.false(validateSpotSnapshot(spotSnapshot, expiredNow).valid, '报价状态超过 TTL 后失效');
+    const expiredSearch = searchStocks('凯达重工', { index: smallIndex, spotSnapshot, now: expiredNow });
+    t.equal(expiredSearch.items[0]?.code, 'bj920025', '同日完整名单超过报价 TTL 后仍可按名称搜索');
+    t.false(expiredSearch.snapshotValid, '过期快照不提供当日状态标志');
+    t.equal(searchStocks('凯达重工', { index: smallIndex, spotSnapshot, now: now + 86400000 }).total,
+      0, '跨日快照不继续补入股票名单');
     t.equal(searchStocks('高能时代', { index: smallIndex, spotSnapshot, now }).items[0]?.name,
       '高能时代', '更名后的当前名称可以检索并展示');
     t.equal(searchStocks('高能环境', { index: smallIndex, spotSnapshot, now }).items[0]?.name,
