@@ -1741,6 +1741,14 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
     display: none;
   }
 
+  .lu-table {
+    min-width: 600px;
+  }
+  .lu-table thead th,
+  .lu-table tr.lu-row td {
+    white-space: nowrap;
+  }
+
   /* Momentum table mobile column folding */
   .momentum-table th[data-field="amount"],
   .momentum-table td[data-field="amount"],

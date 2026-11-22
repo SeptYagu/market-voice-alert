@@ -686,6 +686,23 @@ QUnit.module('historical intraday session dates', () => {
     t.true(isHistoricalIntradayDate('20260715', 'usAAPL', nextSession));
     t.true(isHistoricalIntradayDate('20260715', 'GL_CL0', nextSession));
   });
+
+  QUnit.test('US and Hong Kong closing archives use their own market close', (t) => {
+    const bar = (time) => ({ time: parseBeijingDateTimeToChartSeconds(time), close: 1 });
+    const us = { code: 'usAAPL', items: [bar('2026-11-20 22:31'), bar('2026-11-21 04:59')] };
+    t.true(isHistoricalSnapshotComplete(Date.parse('2026-11-21T05:10:00+08:00'), '2026-11-20', us, 'usAAPL'),
+      'normal full US session is a complete archive');
+    t.false(isHistoricalSnapshotComplete(Date.parse('2026-11-21T03:00:00+08:00'), '2026-11-20',
+      { code: 'usAAPL', items: [bar('2026-11-20 22:31'), bar('2026-11-21 02:59')] }, 'usAAPL'),
+    'US mid-session snapshot is incomplete');
+
+    const hkPartial = { code: 'hk00700', items: [bar('2026-11-20 09:31'), bar('2026-11-20 15:00')] };
+    t.false(isHistoricalSnapshotComplete(Date.parse('2026-11-20T15:10:00+08:00'), '2026-11-20', hkPartial, 'hk00700'),
+      'Hong Kong remains open after A-share close');
+    const hkFull = { code: 'hk00700', items: [bar('2026-11-20 09:31'), bar('2026-11-20 16:00')] };
+    t.true(isHistoricalSnapshotComplete(Date.parse('2026-11-20T16:10:00+08:00'), '2026-11-20', hkFull, 'hk00700'),
+      'full Hong Kong session is complete');
+  });
 });
 
 QUnit.module('Phase 1: 全链路小数位数消费 (P3-2)', () => {

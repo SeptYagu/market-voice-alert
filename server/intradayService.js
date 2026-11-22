@@ -145,6 +145,30 @@ export function isHistoricalSnapshotComplete(generatedAtMs, dateDash, data, code
   const strategy = targetCode ? resolveSessionStrategy(targetCode) : null;
   const assetType = strategy?.assetType;
 
+  if (assetType === 'stock_us' || assetType === 'stock_hk') {
+    const items = data?.items;
+    const n = Number(generatedAtMs);
+    if (!Array.isArray(items) || items.length < 2 || !Number.isFinite(n) || n <= 0) return false;
+    const ranges = strategy.getIntradaySessionRanges(new Date(`${dateDash}T16:00:00Z`), targetCode);
+    const startMin = ranges[0]?.[0];
+    const endMin = ranges.at(-1)?.[1];
+    if (!Number.isFinite(startMin) || !Number.isFinite(endMin)) return false;
+    const closeDate = assetType === 'stock_us' ? shiftCalendarDate(dateDash, 1) : dateDash;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (chartTimeToDate(first.time) !== dateDash || chartTimeToDate(last.time) !== closeDate) return false;
+    const minutesOf = (item) => {
+      const [hour, minute] = chartSecondsToTime(item.time).split(':').map(Number);
+      return hour * 60 + minute;
+    };
+    const firstMin = minutesOf(first);
+    const lastMin = minutesOf(last);
+    if (!Number.isFinite(firstMin) || !Number.isFinite(lastMin) ||
+        firstMin < startMin || firstMin > startMin + 15 || lastMin < endMin - 5) return false;
+    const stamp = beijingStamp(n);
+    return stamp.date > closeDate || (stamp.date === closeDate && stamp.minutes >= endMin + 5);
+  }
+
   if (assetType === 'futures_global') {
     const nextDate = shiftCalendarDate(dateDash, 1);
     const n = Number(generatedAtMs);

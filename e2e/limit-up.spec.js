@@ -175,6 +175,28 @@ test.describe('涨停看板', () => {
     }
   });
 
+  test('窄屏看板股票名称与连板数横排显示', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 812 });
+    const layout = await page.locator('tr[data-code="sh600519"]').evaluate((row) => {
+      const name = row.querySelector('.lu-name');
+      const count = row.querySelector('.lu-count');
+      const group = row.closest('.lu-group-body');
+      const lineCount = (cell) => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return new Set([...range.getClientRects()].map((rect) => Math.round(rect.top))).size;
+      };
+      return {
+        nameLines: lineCount(name),
+        countLines: lineCount(count),
+        scrollable: group.scrollWidth > group.clientWidth
+      };
+    });
+    expect(layout.nameLines).toBe(1);
+    expect(layout.countLines).toBe(1);
+    expect(layout.scrollable).toBe(true);
+  });
+
   test('点击 "前一天" → 日期输入框 -1 天 + 触发重新拉取', async ({ page }) => {
     const reqPromise = waitForLimitUpCacheRequest(page, '2026-06-05');
     await page.locator('#lu-date-prev').click();
