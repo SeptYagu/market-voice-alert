@@ -151,6 +151,33 @@ QUnit.module('搜索联想控制器测试 (S10–S13 交互与生命周期)', (h
     ctrl.destroy();
   });
 
+  QUnit.test('快照定时刷新不清除已选中的搜索建议', async (t) => {
+    let refreshSnapshot;
+    const timers = {
+      ...createMockTimers(),
+      setInterval: (fn) => { refreshSnapshot = fn; return 1; },
+      clearInterval: () => {}
+    };
+    const ctrl = createSearchSuggestController({
+      inputElement: inputEl,
+      dropdownElement: dropdownEl,
+      liveRegionElement: liveRegionEl,
+      getWatchList: () => [],
+      onAddCodes: () => {},
+      fetchFn: mockFetch,
+      timers
+    });
+    ctrl.bindEvents();
+    inputEl.value = 'gzmt';
+    inputEl.dispatchEvent(new Event('input'));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    t.equal(ctrl.getState().activeIndex, 0);
+    await refreshSnapshot();
+    t.equal(ctrl.getState().activeIndex, 0, '已选中候选保持不变');
+    ctrl.destroy();
+  });
+
   // S11: IME 组合保护与 blur 防竞争
   QUnit.test('S11: 输入法 IME 组合期间 Enter 不提交，compositionend 后恢复', async (t) => {
     const addedCodes = [];
