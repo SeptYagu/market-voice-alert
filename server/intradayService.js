@@ -1,5 +1,5 @@
 import { filterKlineItemsByDate } from '../src/js/kline.js';
-import { chartSecondsToTime, chartTimeToDate, shiftCalendarDate } from '../src/js/time.js';
+import { chartSecondsToTime, chartTimeToDate, getBeijingDate, shiftCalendarDate } from '../src/js/time.js';
 import { computeVwap } from '../src/js/services/quoteMath.js';
 import { resolveSessionStrategy, isUsDaylightSavingTime } from '../src/js/marketSession.js';
 import { getOrRefresh, readCache } from './cacheStore.js';
@@ -27,8 +27,10 @@ function dateKeyToDash(dateKey) {
   return `${dateKey.slice(0, 4)}-${dateKey.slice(4, 6)}-${dateKey.slice(6, 8)}`;
 }
 
-function isHistoricalDate(dateKey) {
-  const todayKey = normalizeDateKey(null);
+export function isHistoricalIntradayDate(dateKey, code, now = new Date()) {
+  const strategy = code ? resolveSessionStrategy(code) : null;
+  const tradingDay = strategy?.getTradingDay?.(now, code) || getBeijingDate(now);
+  const todayKey = String(tradingDay).replace(/-/g, '');
   return /^\d{8}$/.test(dateKey) && dateKey < todayKey;
 }
 
@@ -42,7 +44,7 @@ function isTradingSessionTime(time, code) {
   }
   const strategy = resolveSessionStrategy(code);
   const ranges = (strategy && strategy.getIntradaySessionRanges)
-    ? strategy.getIntradaySessionRanges(new Date(), code)
+    ? strategy.getIntradaySessionRanges(new Date(Number(time) * 1000), code)
     : SESSION_RANGES;
   return ranges.some(([start, end]) => minutes >= start && minutes <= end);
 }
@@ -319,7 +321,8 @@ export async function getCachedIntraday({
   }
 
   const selectedDate = dateKeyToDash(dateKey);
-  const allowLatest = allowLatestTickSource && !isHistoricalDate(dateKey);
+  const historical = isHistoricalIntradayDate(dateKey, code);
+  const allowLatest = allowLatestTickSource && !historical;
   const safePrevClose = prevCloseKey(prevClose);
   const safeName = code;
   const parts = ['intraday', code, `${dateKey}-${safePrevClose}.json`];
@@ -355,7 +358,7 @@ export async function getCachedIntraday({
       return {
         ...refreshed,
         stale: refreshed.stale || !!refreshed.data?.upstreamStale ||
-          (isHistoricalDate(dateKey) && refreshed.data?.archiveComplete === false),
+          (historical && refreshed.data?.archiveComplete === false),
         data: {
           ...refreshed.data,
           name: name || refreshed.data.name || code
@@ -379,7 +382,7 @@ export async function getCachedIntraday({
   return {
     ...result,
     stale: result.stale || !!result.data?.upstreamStale ||
-      (isHistoricalDate(dateKey) && result.data?.archiveComplete === false),
+      (historical && result.data?.archiveComplete === false),
     data: {
       ...result.data,
       name: name || result.data.name || code

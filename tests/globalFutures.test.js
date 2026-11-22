@@ -29,9 +29,9 @@ import {
   searchStocks
 } from '../src/js/services/stockSearchService.js';
 import { decideVoiceSchedule } from '../src/js/services/voiceSchedule.js';
-import { EASTMONEY_FIELDS, fetchQuotes } from '../src/js/api.js';
+import { EASTMONEY_FIELDS, _isTradingSessionTime, fetchQuotes } from '../src/js/api.js';
 import { filterKlineItemsByDate, applyLiveQuoteToKline } from '../src/js/kline.js';
-import { filterIntradaySessions, isHistoricalSnapshotComplete } from '../server/intradayService.js';
+import { filterIntradaySessions, isHistoricalIntradayDate, isHistoricalSnapshotComplete } from '../server/intradayService.js';
 import { filterMinuteBarsForTradingDay } from '../server/futures/futuresKlineService.js';
 import { resolveProxyTarget } from '../server/proxyRoutes.js';
 import { buildExportCsv } from '../src/js/services/batchExportService.js';
@@ -657,6 +657,34 @@ QUnit.module('Phase 1: _resolveRowTradingDay 与 globalFuturesStrategy.getTradin
       '冬令时 07:30 交易日归属一致'
     );
     t.equal(_resolveRowTradingDay(winterAfterSec, 'GL_CL0'), '2026-12-15');
+  });
+});
+
+QUnit.module('historical intraday session dates', () => {
+  QUnit.test('historical US and global futures bars use their own daylight-saving season', (t) => {
+    const cases = [
+      ['GL_CL0', '2026-07-15', '2026-07-15 06:30', 1, 'summer global future opening'],
+      ['GL_CL0', '2026-12-14', '2026-12-15 06:30', 0, 'winter global future settlement break'],
+      ['usAAPL', '2026-07-15', '2026-07-15 21:45', 1, 'summer US stock opening'],
+      ['usAAPL', '2026-12-15', '2026-12-15 21:45', 0, 'winter US stock pre-open'],
+      ['sh600519', '2026-07-15', '2026-07-15 09:30', 1, 'China stock session unaffected']
+    ];
+    for (const [code, date, time, expected, label] of cases) {
+      const item = { time: parseBeijingDateTimeToChartSeconds(time), close: 1 };
+      t.equal(filterIntradaySessions({ items: [item] }, date, code).items.length, expected, label);
+      t.equal(_isTradingSessionTime(item.time, code), expected === 1, `${label} client fallback`);
+    }
+  });
+
+  QUnit.test('Beijing midnight does not archive an active US or global futures trading day', (t) => {
+    const duringUsSession = new Date('2026-07-15T17:00:00Z'); // Beijing 07-16 01:00; New York 07-15 13:00.
+    t.false(isHistoricalIntradayDate('20260715', 'usAAPL', duringUsSession));
+    t.false(isHistoricalIntradayDate('20260715', 'GL_CL0', duringUsSession));
+    t.true(isHistoricalIntradayDate('20260715', 'sh600519', duringUsSession));
+
+    const nextSession = new Date('2026-07-16T13:00:00Z');
+    t.true(isHistoricalIntradayDate('20260715', 'usAAPL', nextSession));
+    t.true(isHistoricalIntradayDate('20260715', 'GL_CL0', nextSession));
   });
 });
 

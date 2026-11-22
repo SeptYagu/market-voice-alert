@@ -149,6 +149,32 @@ test.describe('涨停看板', () => {
     await expect(nextBtn).toBeDisabled();
   });
 
+  test('窄屏看板日期和选择控件保持完整文字', async ({ page }) => {
+    for (const width of [375, 320]) {
+      await page.setViewportSize({ width, height: 812 });
+      const layout = await page.evaluate(() => {
+        const toolbar = document.querySelector('.lu-toolbar');
+        const selectors = [
+          '.lu-toolbar-row > .lu-inline:first-child .lu-inline-label',
+          '#lu-date-prev', '#lu-date-next', '#lu-date-today',
+          '#lu-select-all', '#lu-select-none', '#lu-add-selected'
+        ];
+        const wrapped = selectors.filter((selector) => {
+          const element = document.querySelector(selector);
+          const style = getComputedStyle(element);
+          const oneLineHeight = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.3;
+          const boxHeight = element.getBoundingClientRect().height;
+          const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+          const border = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+          return boxHeight > oneLineHeight + padding + border + 3;
+        });
+        return { wrapped, overflow: toolbar.scrollWidth > toolbar.clientWidth + 1 };
+      });
+      expect(layout.wrapped, `${width}px wrapped controls`).toEqual([]);
+      expect(layout.overflow, `${width}px toolbar overflow`).toBe(false);
+    }
+  });
+
   test('点击 "前一天" → 日期输入框 -1 天 + 触发重新拉取', async ({ page }) => {
     const reqPromise = waitForLimitUpCacheRequest(page, '2026-06-05');
     await page.locator('#lu-date-prev').click();

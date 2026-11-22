@@ -333,7 +333,7 @@ export function _isTradingSessionTime(time, code) {
   if (!m) return false;
   const minutes = Number(m[1]) * 60 + Number(m[2]);
   const ranges = code
-    ? resolveSessionStrategy(code).getIntradaySessionRanges(new Date(), code)
+    ? resolveSessionStrategy(code).getIntradaySessionRanges(new Date(Number(time) * 1000), code)
     : INTRADAY_SESSION_RANGES;
   return ranges.some(([start, end]) => minutes >= start && minutes <= end);
 }

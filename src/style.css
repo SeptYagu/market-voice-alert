@@ -1398,6 +1398,43 @@ button:disabled { opacity: 0.5; cursor: not-allowed; }
   font-size: 0.9rem;
   font-variant-numeric: tabular-nums;
 }
+@media (max-width: 480px) {
+  .lu-toolbar-row {
+    width: 100%;
+    align-items: flex-start;
+  }
+  .lu-toolbar-row > .lu-inline:first-child,
+  .lu-date-wrap,
+  .lu-select-wrap {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  .lu-toolbar-row > .lu-inline:first-child,
+  .lu-date-wrap {
+    width: 100%;
+  }
+  .lu-inline-label,
+  .lu-date-shift,
+  .lu-date-today,
+  .lu-select-wrap > *,
+  .lu-toolbar-row > button {
+    flex-shrink: 0;
+    white-space: nowrap;
+  }
+  .lu-date-input {
+    width: 128px;
+    min-width: 0;
+  }
+  .lu-date-shift,
+  .lu-date-today {
+    padding: 0.25rem 0.35rem;
+    font-size: 0.8rem;
+  }
+  .lu-select-wrap,
+  .lu-hint {
+    margin-left: 0;
+  }
+}
 .lu-table td.lu-check {
   text-align: center;
   width: 32px;
