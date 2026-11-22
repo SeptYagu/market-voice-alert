@@ -5,6 +5,32 @@ import { normalizeDateKey } from './utils.js';
 const LIMIT_UP_TTL_MS = 30 * 1000;
 const REASON_TTL_MS = 10 * 60 * 1000;
 
+// Earlier cached pool rows used zero for OHLC fields absent from AKTools and
+// calculated change from today's price. Normalize them on read as well as new rows.
+function normalizeLimitUpResult(result) {
+  const normalizeItems = (items) => Array.isArray(items) ? items.map((item) => {
+    const price = Number(item.price);
+    const percent = Number(item.changePercent);
+    return {
+      ...item,
+      change: Number.isFinite(price) && Number.isFinite(percent) && percent > -100
+        ? (price * percent) / (100 + percent) : item.change,
+      open: Number(item.open) > 0 ? Number(item.open) : null,
+      high: Number(item.high) > 0 ? Number(item.high) : null,
+      low: Number(item.low) > 0 ? Number(item.low) : null
+    };
+  }) : items;
+  return {
+    ...result,
+    data: {
+      ...result.data,
+      limitUpItems: normalizeItems(result.data.limitUpItems),
+      brokenItems: normalizeItems(result.data.brokenItems),
+      items: normalizeItems(result.data.items)
+    }
+  };
+}
+
 function isHistoricalDate(dateKey) {
   const todayKey = normalizeDateKey(null);
   return /^\d{8}$/.test(dateKey) && dateKey < todayKey;
@@ -81,10 +107,10 @@ export async function getCachedLimitUp({ date, signal, force = false } = {}) {
   const parts = ['limit-up', dateKey, 'merged.json'];
   if (!force && isHistoricalDate(dateKey)) {
     const historical = await readHistoricalCache(parts, LIMIT_UP_TTL_MS, isHistoricalLimitUpComplete, dateKey);
-    if (historical) return historical;
+    if (historical) return normalizeLimitUpResult(historical);
   }
 
-  return await getOrRefresh(
+  const result = await getOrRefresh(
     parts,
     LIMIT_UP_TTL_MS,
     async () => {
@@ -101,6 +127,7 @@ export async function getCachedLimitUp({ date, signal, force = false } = {}) {
     },
     { force, forceMinAgeMs: 5000 }
   );
+  return normalizeLimitUpResult(result);
 }
 
 export async function getCachedLimitUpReasons({ date, signal, force = false } = {}) {

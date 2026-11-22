@@ -93,6 +93,26 @@ QUnit.module('Phase B Defect Fixes (R7, R5)', () => {
     }
   });
 
+  QUnit.test('historical limit-up cache does not expose fabricated OHLC or incorrect change', async assert => {
+    const dateKey = '20260909';
+    const oldItem = {
+      code: 'sh600000', price: 11, changePercent: 10, change: 1.1,
+      open: 0, high: 0, low: 0
+    };
+    await writeCache(['limit-up', dateKey, 'merged.json'], {
+      generatedAt: Date.parse('2026-09-09T07:10:00Z'),
+      data: { limitUpItems: [oldItem], brokenItems: [], items: [oldItem] }
+    }, { skipPrune: true });
+    const result = await getCachedLimitUp({ date: dateKey });
+    assert.equal(result.source, 'cache');
+    for (const item of [result.data.limitUpItems[0], result.data.items[0]]) {
+      assert.strictEqual(item.open, null);
+      assert.strictEqual(item.high, null);
+      assert.strictEqual(item.low, null);
+      assert.equal(item.change, 1);
+    }
+  });
+
   QUnit.test('M1: Real quote sources without positive date evidence do not synthesize today bar', async assert => {
     const { parseAktoolsSpotList } = await import('../src/js/aktoolsApi.js');
     const { parseSinaSpot } = await import('../server/sinaSpotService.js');

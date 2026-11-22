@@ -881,7 +881,7 @@ QUnit.module('limitUpView.patchLimitUpRows', (hooks) => {
 
     const row = root.querySelector('tr[data-code="sh600519"]');
     t.ok(row, 'row exists in DOM');
-    t.equal(row.querySelector('[data-field="open"]').textContent, '0.00', 'initial open is 0.00');
+    t.equal(row.querySelector('[data-field="open"]').textContent, '-', 'legacy zero open is shown as missing');
     t.equal(row.querySelector('[data-field="ratio"]').textContent, '-', 'initial ratio is -');
 
     // 行情富集更新

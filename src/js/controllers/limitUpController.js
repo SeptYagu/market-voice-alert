@@ -6,7 +6,7 @@ import {
   fetchLimitUpMetadataBatch,
   clearLimitUpMetadataCache
 } from '../limitUpApi.js';
-import { buildLimitUpGroups, mergeLiveTicks, sortLimitUpGroupItems } from '../limitUp.js';
+import { buildLimitUpGroups, formatLimitUpCounts, mergeLiveTicks, sortLimitUpGroupItems } from '../limitUp.js';
 import { renderLimitUpPage, getLimitUpViewGroups, patchLimitUpRows } from '../limitUpView.js';
 export { limitUpRowsMatchDom } from '../limitUpView.js';
 import {
@@ -107,8 +107,7 @@ export function createLimitUpController(appContext) {
     if (!statusEl) return;
     const lu = getLimitUpState();
     const parts = [];
-    const total = (lu.groups || []).reduce((s, g) => s + (g.items ? g.items.length : 0), 0);
-    parts.push(`共 ${total} 只涨停`);
+    parts.push(formatLimitUpCounts(lu.groups));
     if (lu.loading) parts.push('加载中...');
     if (lu.error) parts.push(`错误: ${lu.error}`);
     const cacheAge = formatCacheAge(lu.generatedAt, lu.stale);
@@ -315,9 +314,10 @@ export function createLimitUpController(appContext) {
           change: Number.isFinite(Number(q.change)) ? Number(q.change) : it.change,
           changePercent: Number.isFinite(Number(q.changePercent)) ? Number(q.changePercent) : it.changePercent,
           prevClose: Number.isFinite(Number(q.prevClose)) ? Number(q.prevClose) : it.prevClose,
-          open: Number.isFinite(Number(q.open)) ? Number(q.open) : it.open,
+          open: Number.isFinite(Number(q.open)) && Number(q.open) > 0 ? Number(q.open) : it.open,
           openChangePercent: Number.isFinite(Number(q.openChangePercent)) ? Number(q.openChangePercent) : it.openChangePercent,
-          volumeRatio: Number.isFinite(Number(q.volumeRatio)) ? Number(q.volumeRatio) : it.volumeRatio,
+          volumeRatio: q.volumeRatio !== null && q.volumeRatio !== undefined && Number.isFinite(Number(q.volumeRatio))
+            ? Number(q.volumeRatio) : it.volumeRatio,
           amount: Number.isFinite(Number(q.amount)) && Number(q.amount) > 0 ? Number(q.amount) : it.amount
         };
       });

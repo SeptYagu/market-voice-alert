@@ -107,7 +107,10 @@ QUnit.module('aktoolsApi.parseAktoolsLimitUpList', () => {
     t.equal(it.name, '山科智能');
     t.equal(it.price, 22.38);
     t.equal(it.changePercent, 20.0);
-    t.equal(Math.round(it.change * 100) / 100, 4.48, 'change = price * pct / 100 (22.38 * 20% = 4.48)');
+    t.equal(Math.round(it.change * 100) / 100, 3.73, 'change uses previous close as the percentage base');
+    t.strictEqual(it.open, null, 'missing opening price is unknown');
+    t.strictEqual(it.high, null, 'missing high is unknown');
+    t.strictEqual(it.low, null, 'missing low is unknown');
     t.equal(it.amount, 277911936);
     t.equal(it.limitUpCount, 1, 'real value from 连板数 (not default 0)');
     t.equal(it.firstLimitTime, '09:25', 'HHMMSS 092500 → HH:MM 09:25');

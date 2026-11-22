@@ -19,9 +19,12 @@ test.describe('涨停看板', () => {
     await expect(page.locator('section[data-group="broken"]')).toBeVisible();
   });
 
-  test('状态栏显示总数 + 更新于时间', async ({ page }) => {
-    await expect(page.locator('#lu-status')).toContainText(/\d+ 只涨停/);
+  test('状态栏分别显示涨停与炸板数量 + 更新于时间', async ({ page }) => {
     await expect(page.locator('#lu-status')).toContainText('更新于');
+    const limitUp = await page.locator('section[data-group="3+"] .lu-row, section[data-group="2"] .lu-row, section[data-group="1"] .lu-row').count();
+    const broken = await page.locator('section[data-group="broken"] .lu-row').count();
+    await expect(page.locator('#lu-status')).toContainText(`涨停 ${limitUp} 只 · 炸板 ${broken} 只`);
+    await expect(page.locator('.lu-hint')).toContainText(`涨停 ${limitUp} 只 · 炸板 ${broken} 只`);
   });
 
   test('ST 股票显示 ST 徽章', async ({ page }) => {
@@ -80,7 +83,7 @@ test.describe('涨停看板', () => {
 
   test('空响应时锁定显示 + 状态栏显示缓存', async ({ page }) => {
     // 首次已有 10 只数据（来自 beforeEach 的初始 fetch）
-    await expect(page.locator('#lu-status')).toContainText(/\d+ 只涨停/);
+    await expect(page.locator('#lu-status')).toContainText(/涨停 \d+ 只 · 炸板 \d+ 只/);
     // 改为返回空响应 (服务端共享缓存路径)
     await page.route(/\/api\/cache\/limit-up(?:\?|$)/, async (route) => {
       await route.fulfill({

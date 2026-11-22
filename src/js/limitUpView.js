@@ -7,7 +7,7 @@ import {
   intradaySourceLabel
 } from './format.js';
 import { PERIODS, PERIOD_LABELS } from './kline.js';
-import { sortLimitUpGroupItems } from './limitUp.js';
+import { formatLimitUpCounts, sortLimitUpGroupItems } from './limitUp.js';
 import { getBeijingDate, shiftCalendarDate } from './time.js';
 
 const SORT_LABELS = Object.freeze({
@@ -202,7 +202,7 @@ function buildRow(item, ctx) {
     el('td', { class: 'lu-count num', 'data-field': 'count' }, `${item.limitUpCount || 0} 板`),
     el('td', { class: 'lu-price num', 'data-field': 'price' }, formatNumber(item.price)),
     el('td', { class: `lu-pct num ${direction}`, 'data-field': 'percent' }, formatPercent(item.changePercent)),
-    el('td', { class: 'lu-open num', 'data-field': 'open' }, formatNumber(item.open)),
+    el('td', { class: 'lu-open num', 'data-field': 'open' }, formatOpenPrice(item.open)),
     el('td', { class: 'lu-ratio num', 'data-field': 'ratio' }, formatNumber(item.volumeRatio)),
     el('td', { class: 'lu-amount num', 'data-field': 'amount' }, formatAmount(item.amount)),
     el('td', { class: 'lu-final num', 'data-field': 'final' }, item.lastLimitTime || '-'),
@@ -347,8 +347,7 @@ function buildGroup(g, ctx, emptyRows = false) {
 
 function buildStatusLine(state) {
   const parts = [];
-  const total = state.groups.reduce((s, g) => s + g.items.length, 0);
-  parts.push(`共 ${total} 只涨停`);
+  parts.push(formatLimitUpCounts(state.groups));
   if (state.loading) parts.push('加载中...');
   if (state.error) parts.push(`错误: ${state.error}`);
   if (state.consecutiveEmptyFetches > 0 && state.lastNonEmptyAt) {
@@ -360,8 +359,8 @@ function buildStatusLine(state) {
   return el('footer', { class: 'status-bar', id: 'lu-status' }, parts.join(' · '));
 }
 
-function totalCount(state) {
-  return state.groups.reduce((s, g) => s + g.items.length, 0);
+function formatOpenPrice(value) {
+  return Number(value) > 0 ? formatNumber(value) : '-';
 }
 
 function buildSelectControls(state, cb) {
@@ -477,7 +476,7 @@ function buildToolbar(state, cb) {
         },
         autoRefreshButtonText(state)
       ),
-      el('span', { class: 'lu-hint' }, `共 ${totalCount(state)} 只涨停${state.selectedDate ? `（${state.selectedDate}）` : ''}`)
+      el('span', { class: 'lu-hint' }, `${formatLimitUpCounts(state.groups)}${state.selectedDate ? `（${state.selectedDate}）` : ''}`)
     )
   );
 }
@@ -635,7 +634,7 @@ export function patchRow(row, item, ctx) {
     pin.setAttribute('aria-label', `${pin.textContent} ${item.name || item.code}`);
   }
   const values = { count: `${item.limitUpCount || 0} 板`, price: formatNumber(item.price),
-    percent: formatPercent(item.changePercent), open: formatNumber(item.open), ratio: formatNumber(item.volumeRatio),
+    percent: formatPercent(item.changePercent), open: formatOpenPrice(item.open), ratio: formatNumber(item.volumeRatio),
     amount: formatAmount(item.amount), final: item.lastLimitTime || '-', break: String(item.breakCount || 0), reason: item.reason || '—' };
   for (const [field, value] of Object.entries(values)) {
     const cell = row.querySelector(`[data-field="${field}"]`);

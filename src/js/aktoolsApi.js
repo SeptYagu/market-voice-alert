@@ -75,7 +75,8 @@ function _parseItem(row, kind) {
   const price = _safeNum(row.最新价, NaN);
   if (!Number.isFinite(price) || price <= 0) return null;
   const changePercent = _safeNum(row.涨跌幅, 0);
-  const change = (price * changePercent) / 100;
+  // 涨跌幅以昨收为基数；现价乘涨跌幅会把涨跌额算高。
+  const change = (price * changePercent) / (100 + changePercent);
   const source = SOURCE_FOR_KIND[kind] || SOURCE_FOR_KIND.limitUp;
   const limitUpCount = kind === 'broken' ? 0 : Math.max(0, Math.floor(_safeNum(row.连板数, 0)));
 
@@ -91,9 +92,9 @@ function _parseItem(row, kind) {
     firstLimitTime: _formatHHMM(row.首次封板时间),
     breakCount: Math.max(0, Math.floor(_safeNum(row.炸板次数, 0))),
     isST: isLimitUpName(name),
-    open: 0,
-    high: 0,
-    low: 0,
+    open: null,
+    high: null,
+    low: null,
     source,
     lastLimitTime: _formatHHMM(row.最后封板时间),
     industry: typeof row.所属行业 === 'string' ? row.所属行业 : '',

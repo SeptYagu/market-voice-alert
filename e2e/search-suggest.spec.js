@@ -28,6 +28,10 @@ test.describe('添加栏智能联想全链路', () => {
     await expect(firstItem).toBeVisible();
     await expect(firstItem.locator('.suggest-name')).toContainText('贵州茅台');
     await expect(firstItem.locator('.suggest-code')).toHaveText('SH600519');
+    const liveRegion = page.locator('#suggest-live-region');
+    await expect(liveRegion).toContainText('找到 1 个建议项');
+    await expect(liveRegion).toHaveCSS('width', '1px');
+    await expect(liveRegion).toHaveCSS('position', 'absolute');
 
     // 回车直接添加首选
     await input.press('Enter');

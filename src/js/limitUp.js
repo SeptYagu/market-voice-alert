@@ -12,6 +12,17 @@ export const LIMIT_UP_GROUPS = Object.freeze([
   Object.freeze({ key: 'broken', label: '炸板', match: () => false })
 ]);
 
+export function formatLimitUpCounts(groups) {
+  let limitUp = 0;
+  let broken = 0;
+  for (const group of groups || []) {
+    const count = group.items?.length || 0;
+    if (group.key === 'broken') broken += count;
+    else limitUp += count;
+  }
+  return `涨停 ${limitUp} 只 · 炸板 ${broken} 只`;
+}
+
 const _GROUP_BY_KEY = new Map(LIMIT_UP_GROUPS.map((g) => [g.key, g]));
 
 export function getLimitUpGroupLabel(key) {
