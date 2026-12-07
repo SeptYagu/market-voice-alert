@@ -22,9 +22,12 @@ import { chartTimeToDate, getBeijingDate, getBeijingClockParts } from '../time.j
 import { isFutureCode } from '../futures/instrument.js';
 import { isLiveTradeDate } from '../marketSession.js';
 import { formatCacheAge, intradaySourceLabel } from '../format.js';
-import { resolveStockChartDate } from '../tradeCalendar.js';
+import { findMissingTradingDates, resolveStockChartDate } from '../tradeCalendar.js';
 
 export const MA_PERIODS = [5, 10, 20, 60];
+// A missing daily bar triggers one forced reload per code in this window.
+export const GAP_RELOAD_INTERVAL_MS = 60 * 1000;
+const A_SHARE_RE = /^(sh|sz|bj)\d{6}$/i;
 
 export function resolveLiveFallbackDate(code, inst, tradingDates = []) {
   if (isFutureCode(code)) {
@@ -33,9 +36,14 @@ export function resolveLiveFallbackDate(code, inst, tradingDates = []) {
   return resolveStockChartDate(tradingDates) || getBeijingDate();
 }
 
-export function getPrevCloseForDate(items, date) {
+// The close of the bar before `date`. With a trading calendar, that bar must
+// be the previous trading day: when it is missing, the close two days back
+// is the wrong base for the day's percentages, so return null and let the
+// server use the intraday source's own previous close.
+export function getPrevCloseForDate(items, date, tradingDates = []) {
   if (!Array.isArray(items) || !date) return null;
   let lastPriorBar = null;
+  let lastPriorDate = '';
   for (let i = 0; i < items.length; i++) {
     const bar = items[i];
     if (!bar) continue;
@@ -43,15 +51,30 @@ export function getPrevCloseForDate(items, date) {
     if (!barDate) continue;
     if (barDate < date) {
       lastPriorBar = bar;
+      lastPriorDate = barDate;
     } else if (barDate >= date) {
       break;
     }
   }
-  if (lastPriorBar) {
-    const val = Number(lastPriorBar.settle || lastPriorBar.close);
-    return Number.isFinite(val) && val > 0 ? val : null;
-  }
-  return null;
+  if (!lastPriorBar) return null;
+  if (findMissingTradingDates(lastPriorDate, date, tradingDates).length) return null;
+  const val = Number(lastPriorBar.settle || lastPriorBar.close);
+  return Number.isFinite(val) && val > 0 ? val : null;
+}
+
+// Trading days missing between the last two daily bars, typically after the
+// live quote appended today's bar to a K-line that ends two days back. Only
+// used when the server could not check coverage itself: when it did
+// (coverage.requiredDate set), its answer stands, and coverage.gap means
+// every source agrees the day is absent (a suspension), which is not a hole.
+export function detectKlineGap(code, data, period, tradingDates) {
+  if (period !== '1d' || !A_SHARE_RE.test(String(code || ''))) return [];
+  const items = data && Array.isArray(data.items) ? data.items : [];
+  if (items.length < 2) return [];
+  if (data.coverage && data.coverage.requiredDate) return [];
+  const prevDate = chartTimeToDate(items[items.length - 2].time);
+  const lastDate = chartTimeToDate(items[items.length - 1].time);
+  return findMissingTradingDates(prevDate, lastDate, tradingDates);
 }
 
 export function rememberRange(inst, ctl, field = '_visibleRange') {
@@ -169,6 +192,13 @@ export function formatKlineStatus(inst) {
   if (inst.klineData && !inst.loading && !inst.error) {
     const label = PERIOD_LABELS[inst.period] || inst.period;
     parts.push(`${label} · ${inst.klineData.items.length} 根`);
+    const isStale = Boolean(inst.klineData.stale || inst.klineData.cacheSource === 'stale');
+    const cacheAge = formatCacheAge(inst.klineData.generatedAt, isStale);
+    if (cacheAge) parts.push(cacheAge);
+    const gap = Array.isArray(inst.klineGap) ? inst.klineGap : [];
+    if (gap.length) {
+      parts.push(`缺 ${gap.slice(0, 3).join('、')}${gap.length > 3 ? ` 等 ${gap.length} 天` : ''}`);
+    }
   }
   return parts.join(' · ');
 }
@@ -233,6 +263,24 @@ export class ChartRowManager {
     this.klineCtlMap = new Map();
     this.intradayCtlMap = new Map();
     this.minuteRefreshTimers = new Map();
+    this.gapReloadAt = new Map();
+  }
+
+  // Records the daily bars missing before the newest one and, at most once
+  // per code per GAP_RELOAD_INTERVAL_MS, asks the server for a forced reload:
+  // the hole usually means one upstream lagged, and force makes the server
+  // try the next one.
+  checkKlineGap(code, inst) {
+    inst.klineGap = detectKlineGap(code, inst.klineData, inst.period, this.getTradingDates());
+    if (!inst.klineGap.length) return;
+    const nowMs = Date.now();
+    if (nowMs - (this.gapReloadAt.get(code) || 0) < GAP_RELOAD_INTERVAL_MS) return;
+    this.gapReloadAt.set(code, nowMs);
+    setTimeout(() => {
+      if (this.isExpanded(code) && this.getInst(code) === inst && !inst.loading) {
+        void this.loadKline(code, { force: true, reloadIntraday: false });
+      }
+    }, 0);
   }
 
   getInst(code) {
@@ -421,6 +469,7 @@ export class ChartRowManager {
         }
       }
       inst.loading = false;
+      this.checkKlineGap(code, inst);
       const ctl = this.klineCtlMap.get(code);
       if (ctl) {
         applyKlineDataToChart(ctl, inst, inst.klineData);
@@ -477,7 +526,7 @@ export class ChartRowManager {
       const data = await fetchIntraday(code, {
         date,
         name: inst.klineData ? inst.klineData.name : code,
-        prevClose: getPrevCloseForDate(inst.klineData && inst.klineData.items, date),
+        prevClose: getPrevCloseForDate(inst.klineData && inst.klineData.items, date, this.getTradingDates()),
         allowLatestTickSource: this.isLatestKlineDate(inst, date),
         sharedCache: true,
         signal: inst.intradayAbort.signal
@@ -627,7 +676,9 @@ export class ChartRowManager {
     const quoteWithDate = (quoteOrPrice && typeof quoteOrPrice === 'object' && !quoteOrPrice.tradingDay && !quoteOrPrice.date && !quoteOrPrice.quoteDate)
       ? { ...quoteOrPrice, date: fallbackDate }
       : quoteOrPrice;
+    const before = inst.klineData && inst.klineData.items;
     applyLiveTickToKlineChart(ctl, inst, quoteWithDate, now);
+    if (inst.klineData && inst.klineData.items !== before) this.checkKlineGap(code, inst);
     this.updateKlineStatus(code);
   }
 

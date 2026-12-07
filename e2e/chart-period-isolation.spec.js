@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { setupApiMocks, clearLocalStorage, stubWebSpeech, stubNotification } from './helpers.js';
+import { setupApiMocks, clearLocalStorage, stubWebSpeech, stubNotification, serverKlineEnvelope } from './helpers.js';
 
 for (const surface of ['monitor', 'limit-up']) {
   test(`${surface}: period changes preserve intraday DOM, instance, history and requests`, async ({ page }) => {
@@ -7,10 +7,10 @@ for (const surface of ['monitor', 'limit-up']) {
     await stubWebSpeech(page);
     await stubNotification(page);
     await setupApiMocks(page);
-    await page.route('**/api/eastmoney-kline/qt/stock/kline/get**', route => {
-      const minute = Number(new URL(route.request().url()).searchParams.get('klt')) < 100;
-      return route.fulfill({ json: { rc: 0, data: { code: '600519', market: 1, name: 'fixture',
-        klines: [minute ? '2026-06-05 10:00,100,101,102,99,200,20100,0,1' : '2026-06-05,100,101,102,99,200,20100,0,1'] } } });
+    await page.route('**/api/cache/kline**', route => {
+      const minute = new URL(route.request().url()).searchParams.get('period') !== '1d';
+      return route.fulfill({ json: serverKlineEnvelope({ rc: 0, data: { code: '600519', market: 1, name: 'fixture',
+        klines: [minute ? '2026-06-05 10:00,100,101,102,99,200,20100,0,1' : '2026-06-05,100,101,102,99,200,20100,0,1'] } }) });
     });
     await page.goto(surface === 'monitor' ? '/' : '/#/limit-up');
     if (surface === 'monitor') {

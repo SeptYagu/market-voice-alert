@@ -226,15 +226,11 @@ export async function fetchAktoolsLimitUpReasonList(opts = {}) {
 }
 
 // =====================================================================
-// Intraday data via AKTools / AKShare.
-//
-// Primary: stock_intraday_em (tick-level latest trading day; includes
-// opening auction/pre-market ticks according to AKShare docs).
-// Fallback: stock_zh_a_hist_min_em (recent historical 1-minute bars).
+// Intraday parsers for AKTools / AKShare (stock_intraday_em ticks and
+// stock_zh_a_hist_min_em 1-minute bars). The server fetches them
+// (server/marketData.js); the browser only reads /api/cache/intraday.
 // =====================================================================
 
-const INTRADAY_TICK_INTERFACE = 'stock_intraday_em';
-const HIST_MIN_INTERFACE = 'stock_zh_a_hist_min_em';
 const SPOT_INTERFACE = 'stock_zh_a_spot_em';
 
 function _stripMarketPrefix(code) {
@@ -336,25 +332,6 @@ function _dataShape(code, name, items, source, prevClose) {
     preClose: Number.isFinite(Number(prevClose)) ? Number(prevClose) : 0,
     items: Array.isArray(items) ? items : []
   };
-}
-
-export function buildAktoolsIntradayUrl(code) {
-  const symbol = _stripMarketPrefix(code);
-  if (!symbol) return null;
-  return buildAktoolsPublicUrl(INTRADAY_TICK_INTERFACE, { symbol });
-}
-
-export function buildAktoolsHistMinuteUrl(code, opts = {}) {
-  const symbol = _stripMarketPrefix(code);
-  const date = _normalizeDateDash(opts.date);
-  if (!symbol || !date) return null;
-  return buildAktoolsPublicUrl(HIST_MIN_INTERFACE, {
-    symbol,
-    start_date: `${date} 09:15:00`,
-    end_date: `${date} 15:00:00`,
-    period: '1',
-    adjust: ''
-  });
 }
 
 export function parseAktoolsIntradayTicks(json, opts = {}) {
@@ -498,20 +475,6 @@ async function _fetchAktoolsJson(url, signal) {
   } catch (e) {
     throw new Error(`Invalid JSON: ${e.message}`);
   }
-}
-
-export async function fetchAktoolsIntradayTicks(opts = {}) {
-  const url = buildAktoolsIntradayUrl(opts.code);
-  if (!url) return _dataShape(opts.code || '', opts.name || opts.code || '', [], 'aktools-stock_intraday_em', opts.prevClose);
-  const json = await _fetchAktoolsJson(url, opts.signal);
-  return parseAktoolsIntradayTicks(json, opts);
-}
-
-export async function fetchAktoolsHistMinute(opts = {}) {
-  const url = buildAktoolsHistMinuteUrl(opts.code, { date: opts.date });
-  if (!url) return _dataShape(opts.code || '', opts.name || opts.code || '', [], 'aktools-stock_zh_a_hist_min_em', opts.prevClose);
-  const json = await _fetchAktoolsJson(url, opts.signal);
-  return parseAktoolsHistMinuteList(json, opts);
 }
 
 export async function fetchAktoolsSpotList(opts = {}) {

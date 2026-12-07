@@ -25,7 +25,6 @@ import { fetchQuotes, fetchKline, onKlineUpdated } from './api.js';
 import { isFutureCode } from './futures/instrument.js';
 import { getFuturesSession } from './futures/session.js';
 import {
-  PERIOD_LABELS,
   DEFAULT_PERIOD,
   getLastKlineDate
 } from './kline.js';
@@ -33,7 +32,9 @@ import {
   ChartRowManager,
   createChartState,
   rememberRange,
-  applyKlineDataToChart
+  applyKlineDataToChart,
+  formatKlineStatus,
+  formatIntradayStatus
 } from './controllers/chartRowController.js';
 import {
   speak as ttsSpeak,
@@ -85,10 +86,7 @@ import {
 
 import {
   LIMIT_UP_REFRESH_OPTIONS,
-  formatNumber,
-  formatPercent,
-  makeExportFilename,
-  intradaySourceLabel
+  makeExportFilename
 } from './format.js';
 import { showConfirmModal } from './modal.js';
 import { renderVoiceBar as renderVoiceBarView, updateVoiceHint as updateVoiceHintView } from './views/voiceBarView.js';
@@ -698,20 +696,15 @@ function renderStatus() {
   bar.textContent = parts.join(' · ');
 }
 
-// Per-code chart status text update. Pass the statusEl to update a fresh node
-// (used during inline-row construction), or look it up by id.
+// Per-code chart status text for a freshly built row. Uses the same
+// formatters as ChartRowManager, so a rebuilt row shows the same stale,
+// cache-age and missing-day details as a live update (they used to differ).
 function updateChartStatusForCode(code, statusEl) {
   const inst = state.chartInstances.get(code);
   if (!inst) return;
   const el2 = statusEl || document.getElementById(`chart-status-${code}`);
   if (!el2) return;
-  const parts = [];
-  if (inst.loading) parts.push('图表加载中...');
-  if (inst.error) parts.push('错误: ' + inst.error);
-  if (inst.klineData && !inst.loading && !inst.error) {
-    parts.push(`${PERIOD_LABELS[inst.period]} · ${inst.klineData.items.length} 根`);
-  }
-  el2.textContent = parts.join(' · ');
+  el2.textContent = formatKlineStatus(inst);
   el2.className = 'chart-status' + (inst.error ? ' has-error' : '');
 }
 
@@ -722,38 +715,12 @@ function isLatestKlineDate(inst, date) {
   return getLastKlineDate(inst.klineData.items) === date;
 }
 
-function intradayStatusParts(inst) {
-  const parts = [];
-  if (inst.intradayLoading) parts.push('分时加载中...');
-  if (inst.intradayError) parts.push('错误: ' + inst.intradayError);
-  if (
-    inst.intradayData &&
-    Array.isArray(inst.intradayData.items) &&
-    inst.intradayData.items.length &&
-    !inst.intradayLoading &&
-    !inst.intradayError
-  ) {
-    const items = inst.intradayData.items || [];
-    const last = items[items.length - 1] || {};
-    const source = intradaySourceLabel(inst.intradayData.source);
-    const summary = [`${inst.selectedTradeDate || ''} · ${items.length} 点`];
-    if (Number.isFinite(Number(last.close))) summary.push(formatNumber(last.close));
-    if (Number.isFinite(Number(last.percent))) summary.push(formatPercent(last.percent));
-    if (!items.some((item) => Number(item && item.avgPrice) > 0)) summary.push('均价不可用');
-    if (source) summary.push(source);
-    parts.push(summary.join(' · '));
-  } else if (!inst.intradayLoading && !inst.intradayError) {
-    parts.push(inst.selectedTradeDate ? `${inst.selectedTradeDate} · 暂无分时` : '点击右侧日K查看分时');
-  }
-  return parts;
-}
-
 function updateIntradayStatusForCode(code, statusEl) {
   const inst = state.chartInstances.get(code);
   if (!inst) return;
   const el2 = statusEl || document.getElementById(`intraday-status-${code}`);
   if (!el2) return;
-  el2.textContent = intradayStatusParts(inst).join(' · ');
+  el2.textContent = formatIntradayStatus(inst);
   el2.className = 'chart-status' + (inst.intradayError ? ' has-error' : '');
 }
 
@@ -1580,6 +1547,11 @@ function _onKlineUpdated(code, period, data) {
       const ctl = mgr.klineCtlMap.get(code);
       if (ctl) {
         applyKlineDataToChart(ctl, inst, data);
+        // The refreshed bars end where the server's do; re-apply the live
+        // quote so today's bar does not vanish until the next quote tick.
+        const quote = typeof mgr.getQuote === 'function' ? mgr.getQuote(code) : null;
+        if (quote && Number(quote.price) > 0) mgr.applyLiveTick(code, quote);
+        else mgr.checkKlineGap(code, inst);
         mgr.updateKlineStatus(code);
       }
     }

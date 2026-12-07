@@ -6,9 +6,15 @@ import {
   formatKlineStatus,
   formatIntradayStatus,
   getPrevCloseForDate,
+  detectKlineGap,
   ChartRowManager
 } from '../src/js/controllers/chartRowController.js';
 import { intradaySourceLabel } from '../src/js/format.js';
+import { parseEastmoneyKline } from '../src/js/kline.js';
+import { findMissingTradingDates } from '../src/js/tradeCalendar.js';
+
+// /api/cache/kline answer carrying what the server parsed from an Eastmoney body.
+const serverKlineBody = (raw) => ({ ok: true, data: parseEastmoneyKline(raw) });
 
 QUnit.module('chartRowController.helpers', () => {
   QUnit.test('createChartState initializes default structure', (t) => {
@@ -229,6 +235,77 @@ QUnit.module('ChartRowManager', () => {
     t.equal(getPrevCloseForDate(minutes, '2026-06-02'), 100, 'finds end of prior day close for minute bars');
   });
 
+  QUnit.test('getPrevCloseForDate refuses a close from two trading days back', (t) => {
+    const dates = ['2026-09-03', '2026-09-04', '2026-09-07', '2026-09-08', '2026-09-09'];
+    const daily = [
+      { time: '2026-09-03', close: 10 },
+      { time: '2026-09-04', close: 11 },
+      { time: '2026-09-08', close: 12 }
+    ];
+    t.equal(getPrevCloseForDate(daily, '2026-09-08', dates), null, '09-07 is missing: 09-04 close is not the base');
+    t.equal(getPrevCloseForDate(daily, '2026-09-09', dates), 12);
+    t.equal(getPrevCloseForDate(daily, '2026-09-07', dates), 11, 'weekend between bars is not a gap');
+    t.equal(getPrevCloseForDate(daily, '2026-09-08'), 11, 'without a calendar the old answer stands');
+  });
+
+  QUnit.test('findMissingTradingDates needs a calendar covering the range', (t) => {
+    const dates = ['2026-09-03', '2026-09-04', '2026-09-07', '2026-09-08', '2026-09-09'];
+    t.deepEqual(findMissingTradingDates('2026-09-04', '2026-09-09', dates), ['2026-09-07', '2026-09-08']);
+    t.deepEqual(findMissingTradingDates('2026-09-04', '2026-09-07', dates), [], 'adjacent trading days');
+    t.deepEqual(findMissingTradingDates('2026-09-04', '2026-09-09', []), [], 'no calendar, no guess');
+    t.deepEqual(findMissingTradingDates('2026-08-01', '2026-09-09', dates), [], 'range outside the calendar');
+    t.deepEqual(findMissingTradingDates('2026-09-09', '2026-09-04', dates), []);
+  });
+
+  QUnit.test('detectKlineGap flags a hole the server could not check', (t) => {
+    const dates = ['2026-09-03', '2026-09-04', '2026-09-07', '2026-09-08', '2026-09-09'];
+    const items = [{ time: '2026-09-04', close: 11 }, { time: '2026-09-09', close: 12, preview: true }];
+    t.deepEqual(detectKlineGap('sh600000', { items }, '1d', dates), ['2026-09-07', '2026-09-08']);
+    t.deepEqual(detectKlineGap('sh600000', { items }, '1w', dates), [], 'daily only');
+    t.deepEqual(detectKlineGap('hk00700', { items }, '1d', dates), [], 'A-share calendar only');
+    t.deepEqual(detectKlineGap('sh600000', { items, coverage: { requiredDate: '2026-09-08', lastBarDate: '2026-09-04', gap: true } }, '1d', dates),
+      [], 'every server source agreed the days are absent (suspension)');
+  });
+
+  QUnit.test('formatKlineStatus shows stale data and missing days', (t) => {
+    const inst = { loading: false, error: null, period: '1d',
+      klineData: { items: [1, 2], stale: true, generatedAt: 0 }, klineGap: ['2026-09-07'] };
+    t.equal(formatKlineStatus(inst), '日K · 2 根 · (过期缓存 · 数据时间未知) · 缺 2026-09-07');
+    inst.klineData = { items: [1, 2] };
+    inst.klineGap = ['2026-09-01', '2026-09-02', '2026-09-03', '2026-09-04'];
+    t.equal(formatKlineStatus(inst), '日K · 2 根 · 缺 2026-09-01、2026-09-02、2026-09-03 等 4 天');
+  });
+
+  QUnit.test('a missing daily bar triggers one forced server reload per minute', async (t) => {
+    const originalFetch = globalThis.fetch;
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(String(url));
+      return { ok: true, json: async () => ({ ok: true, generatedAt: Date.now(), data: { code: 'sh600777', items: [
+        { time: '2026-09-04', open: 10, high: 11, low: 9, close: 10 }
+      ] } }) };
+    };
+    const dates = ['2026-09-03', '2026-09-04', '2026-09-07', '2026-09-08', '2026-09-09'];
+    const inst = createChartState('1d');
+    const instances = new Map([['sh600777', inst]]);
+    const mgr = new ChartRowManager({ hasIntraday: false, getChartInstances: () => instances, isExpanded: () => true,
+      getTradingDates: () => dates,
+      getQuote: () => ({ code: 'sh600777', price: 10.5, open: 10.2, date: '2026-09-09' }) });
+    try {
+      await mgr.loadKline('sh600777', { now: new Date('2026-09-09T02:00:00Z') });
+      t.deepEqual(inst.klineGap, ['2026-09-07', '2026-09-08'], 'live bar appended after a two-day hole');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      t.equal(urls.length, 2, 'one forced reload');
+      t.true(urls[1].includes('force=1'));
+      mgr.checkKlineGap('sh600777', inst);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      t.equal(urls.length, 2, 'throttled within a minute');
+    } finally {
+      mgr.destroyAll();
+      globalThis.fetch = originalFetch;
+    }
+  });
+
   QUnit.test('handlePeriodChange preserves intraday state and pending request', async (t) => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async () => ({ ok: true, json: async () => ({ ok: true, data: { items: [] } }) });
@@ -331,7 +408,7 @@ QUnit.module('ChartRowManager', () => {
       fetchCalledWithForce = true;
       return {
         ok: true,
-        json: async () => ({
+        json: async () => serverKlineBody({
           rc: 0,
           data: {
             code: '600519',
@@ -396,7 +473,7 @@ QUnit.module('ChartRowManager', () => {
     const originalFetch = globalThis.fetch;
     globalThis.fetch = async () => ({
       ok: true,
-      json: async () => ({
+      json: async () => serverKlineBody({
         rc: 0,
         data: {
           code: '600519',

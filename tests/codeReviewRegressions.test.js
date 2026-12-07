@@ -1,5 +1,6 @@
 import { formatQuoteSpeechDelta } from '../src/js/tts.js';
 import { fetchKline, onKlineUpdated } from '../src/js/api.js';
+import { parseEastmoneyKline } from '../src/js/kline.js';
 import { klineCacheGet, klineCacheSet, klineCacheClear, setStorageAdapter } from '../src/js/storage.js';
 import {
   getFuturesSession,
@@ -103,18 +104,21 @@ QUnit.module('Code Review Regressions & Fixes', (hooks) => {
       // Mock 网络请求返回全新数据
       globalThis.fetch = async (url) => {
         const urlStr = String(url);
-        if (urlStr.includes('push2his.eastmoney.com') || urlStr.includes('kline')) {
+        if (urlStr.startsWith('/api/cache/kline?') && urlStr.includes('force=1')) {
           return {
             ok: true,
             json: async () => ({
-              data: {
-                code: '600000',
-                name: '浦发银行',
-                klines: [
-                  '2026-09-01,10.00,10.00,10.00,10.00,100,1000,0.00',
-                  '2026-09-08,11.00,11.50,11.80,10.90,200,2500,5.00'
-                ]
-              }
+              ok: true,
+              data: parseEastmoneyKline({
+                data: {
+                  code: '600000',
+                  name: '浦发银行',
+                  klines: [
+                    '2026-09-01,10.00,10.00,10.00,10.00,100,1000,0.00',
+                    '2026-09-08,11.00,11.50,11.80,10.90,200,2500,5.00'
+                  ]
+                }
+              })
             })
           };
         }

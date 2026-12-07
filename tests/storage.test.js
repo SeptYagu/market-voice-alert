@@ -274,6 +274,19 @@ QUnit.module('storage.klineCache', (hooks) => {
     };
   }
 
+  QUnit.test('stale server data is never persisted', (t) => {
+    klineCacheSet('sh600519', '1d', { ...makeKline('sh600519', '1d', 3), stale: true });
+    t.equal(klineCacheGet('sh600519', '1d'), null);
+  });
+
+  QUnit.test('freshness counts from the server generatedAt, not receipt time', (t) => {
+    // Test clock: 10:00 Beijing on a weekday, so the 1 h trading-hours TTL applies.
+    klineCacheSet('sh600519', '1d', { ...makeKline('sh600519', '1d', 3), generatedAt: Date.now() - 2 * 60 * 60 * 1000 });
+    t.equal(klineCacheGet('sh600519', '1d'), null, 'two-hour-old server data is already expired');
+    klineCacheSet('sh600519', '1d', { ...makeKline('sh600519', '1d', 3), generatedAt: Date.now() - 60 * 1000 });
+    t.ok(klineCacheGet('sh600519', '1d'), 'one-minute-old server data is fresh');
+  });
+
   QUnit.test('set then get roundtrip', (t) => {
     const data = makeKline('sh600519', '1d', 30);
     klineCacheSet('sh600519', '1d', data);

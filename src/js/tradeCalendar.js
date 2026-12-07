@@ -140,6 +140,19 @@ export function shiftTradingDate(date, delta, tradingDates) {
   return dates[nextIdx] || latestBefore;
 }
 
+// Trading days strictly between two bar dates, e.g. ('2026-09-04',
+// '2026-09-08') -> ['2026-09-07']. Needs a real calendar that covers the
+// range: guessing holidays from weekdays would report every holiday as a
+// missing bar, so without one the answer is [].
+export function findMissingTradingDates(lastBarDate, targetDate, tradingDates) {
+  const from = _toDateString(lastBarDate);
+  const to = _toDateString(targetDate);
+  if (!from || !to || from >= to) return [];
+  if (!Array.isArray(tradingDates) || !tradingDates.length) return [];
+  if (from < tradingDates[0] || to > tradingDates[tradingDates.length - 1]) return [];
+  return tradingDates.filter((d) => d > from && d < to);
+}
+
 export function getAdjacentTradingDates(date, tradingDates, today = getBeijingDate()) {
   const dates = Array.isArray(tradingDates) && tradingDates.length ? tradingDates : _fallbackTradingDatesAround(date || today);
   const latest = resolveLatestTradingDate(today, dates);

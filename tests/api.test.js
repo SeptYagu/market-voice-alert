@@ -1,7 +1,6 @@
 import {
   buildTencentUrl,
   buildEastmoneyUrl,
-  buildEastmoneyTrendsUrl,
   buildSinaFutureUrl,
   splitCodes,
   fetchQuotes,
@@ -21,17 +20,6 @@ function createMockStorage() {
     setItem: (k, v) => map.set(k, String(v)),
     removeItem: (k) => map.delete(k),
     clear: () => map.clear()
-  };
-}
-
-function jsonBufferResponse(body, status = 200) {
-  const text = JSON.stringify(body);
-  const buf = new TextEncoder().encode(text);
-  return {
-    ok: status >= 200 && status < 300,
-    status,
-    arrayBuffer: async () => buf.buffer,
-    json: async () => body
   };
 }
 
@@ -82,15 +70,7 @@ QUnit.module('api.buildEastmoneyUrl', () => {
   });
 });
 
-QUnit.module('api.buildEastmoneyTrendsUrl / parseEastmoneyTrends', () => {
-  QUnit.test('buildEastmoneyTrendsUrl builds direct Eastmoney fallback URL', (t) => {
-    const url = buildEastmoneyTrendsUrl('sh600519');
-    t.ok(url.startsWith('/api/eastmoney-kline/qt/stock/trends2/get?'), url);
-    t.ok(url.includes('secid=1.600519'), url);
-    t.ok(url.includes('ndays=1'), url);
-    t.ok(url.includes('fields2=f51,f52,f53,f54,f55,f56,f57,f58'), url);
-  });
-
+QUnit.module('parser.parseEastmoneyTrends', () => {
   QUnit.test('parseEastmoneyTrends maps rows and computes percent from preClose', (t) => {
     const out = parseEastmoneyTrends({
       data: {
@@ -164,7 +144,16 @@ QUnit.module('api.splitCodes', () => {
   });
 });
 
-QUnit.module('api.fetchIntraday', (hooks) => {
+// Stock intraday and K-line come only from the server's /api/cache/* routes.
+function serverEnvelope(data, extra = {}) {
+  return { ok: true, source: 'network', stale: false, generatedAt: 1_700_000_000_000, ttlMs: 10_000, data, ...extra };
+}
+
+function jsonResponse(body, status = 200) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body };
+}
+
+QUnit.module('api.fetchIntraday (server only)', (hooks) => {
   let originalFetch;
   hooks.beforeEach(() => {
     originalFetch = globalThis.fetch;
@@ -173,137 +162,65 @@ QUnit.module('api.fetchIntraday', (hooks) => {
     globalThis.fetch = originalFetch;
   });
 
-  QUnit.test('prefers AKTools stock_intraday_em when latest tick source is allowed', async (t) => {
+  QUnit.test('asks /api/cache/intraday and unwraps the envelope', async (t) => {
     const seen = [];
     globalThis.fetch = async (url) => {
-      seen.push(url);
-      if (url.includes('stock_intraday_em')) {
-        return jsonBufferResponse([
-          { 时间: '09:15:00', 成交价: 10.00, 手数: 10 },
-          { 时间: '09:30:00', 成交价: 10.20, 手数: 20 }
-        ]);
-      }
-      throw new Error('unexpected fallback: ' + url);
+      seen.push(String(url));
+      return jsonResponse(serverEnvelope(
+        { code: 'sh600000', name: '浦发银行', source: 'tencent-5day', preClose: 10, items: [{ time: 1, close: 10.1 }] },
+        { source: 'stale', stale: true, upstreamError: 'HTTP 502' }
+      ));
     };
-
-    const out = await fetchIntraday('sh600000', {
-      date: '2026-06-05',
-      prevClose: 10,
-      allowLatestTickSource: true
-    });
-
-    t.equal(out.source, 'aktools-stock_intraday_em');
-    t.equal(out.items.length, 2);
-    t.equal(out.items[0].close, 10);
-    t.equal(seen.length, 1, 'no fallback needed');
-  });
-
-  QUnit.test('skips latest-only tick source for historical selected dates', async (t) => {
-    const seen = [];
-    globalThis.fetch = async (url) => {
-      seen.push(url);
-      if (url.includes('stock_intraday_em')) {
-        throw new Error('stock_intraday_em should be skipped');
-      }
-      if (url.includes('stock_zh_a_hist_min_em')) {
-        return jsonBufferResponse([
-          {
-            时间: '2026-06-04 09:30:00',
-            开盘: 10,
-            收盘: 10.1,
-            最高: 10.2,
-            最低: 9.9,
-            成交量: 100,
-            成交额: 101000,
-            均价: 10.1
-          }
-        ]);
-      }
-      throw new Error('unexpected URL: ' + url);
-    };
-
     const out = await fetchIntraday('sh600000', {
       date: '2026-06-04',
+      name: '浦发银行',
       prevClose: 10,
       allowLatestTickSource: false
     });
-
-    t.equal(out.source, 'aktools-stock_zh_a_hist_min_em');
+    t.equal(seen.length, 1, 'one request, no browser-side fallback');
+    const url = new URL(seen[0], 'http://local');
+    t.equal(url.pathname, '/api/cache/intraday');
+    t.equal(url.searchParams.get('code'), 'sh600000');
+    t.equal(url.searchParams.get('date'), '2026-06-04');
+    t.equal(url.searchParams.get('prevClose'), '10');
+    t.equal(url.searchParams.get('allowLatestTickSource'), '0');
+    t.equal(out.source, 'tencent-5day');
     t.equal(out.items.length, 1);
-    t.false(seen.some((u) => u.includes('stock_intraday_em')), 'latest tick endpoint skipped');
+    t.true(out.stale);
+    t.equal(out.cacheSource, 'stale');
+    t.equal(out.generatedAt, 1_700_000_000_000);
+    t.equal(out.upstreamError, 'HTTP 502');
   });
 
-  QUnit.test('falls back from AKTools tick to AKTools historical minute', async (t) => {
+  QUnit.test('a server failure is reported as is, with no upstream retry', async (t) => {
     const seen = [];
     globalThis.fetch = async (url) => {
-      seen.push(url);
-      if (url.includes('stock_intraday_em')) return jsonBufferResponse([], 500);
-      if (url.includes('stock_zh_a_hist_min_em')) {
-        return jsonBufferResponse([
-          {
-            时间: '2026-06-05 09:30:00',
-            开盘: 10,
-            收盘: 10.3,
-            最高: 10.3,
-            最低: 10,
-            成交量: 100,
-            成交额: 103000,
-            均价: 10.3
-          }
-        ]);
-      }
-      throw new Error('unexpected URL: ' + url);
+      seen.push(String(url));
+      return jsonResponse({ ok: false, error: '分时数据源全部失败: tencent-5day: HTTP 502' }, 502);
     };
-
-    const out = await fetchIntraday('sh600000', {
-      date: '2026-06-05',
-      prevClose: 10,
-      allowLatestTickSource: true
-    });
-
-    t.equal(out.source, 'aktools-stock_zh_a_hist_min_em');
-    t.ok(seen.some((u) => u.includes('stock_intraday_em')), 'tried tick source');
-    t.ok(seen.some((u) => u.includes('stock_zh_a_hist_min_em')), 'then tried AKTools minute source');
-  });
-
-  QUnit.test('calculates cumulative VWAP when falling back to 1m K-line', async (t) => {
-    globalThis.fetch = async (url) => {
-      if (url.includes('/api/eastmoney-kline/qt/stock/kline/get') && url.includes('klt=1')) {
-        return jsonBufferResponse({
-          data: {
-            code: '600000',
-            market: 1,
-            klines: [
-              '2026-06-05 09:30,10.0,10.2,10.2,10.0,1000,10100,0.0,2.0,0.2,0.1',
-              '2026-06-05 09:31,10.2,10.4,10.5,10.1,2000,20800,0.0,1.96,0.2,0.2'
-            ]
-          }
-        });
-      }
-      return jsonBufferResponse([], 500);
-    };
-
-    const out = await fetchIntraday('sh600000', {
-      date: '2026-06-05',
-      prevClose: 10,
-      allowLatestTickSource: false
-    });
-
-    t.equal(out.source, 'eastmoney-kline-1m');
-    t.equal(out.items.length, 2);
-    t.equal(out.items[0].avgPrice, 10.1);
-    t.equal(out.items[1].avgPrice, 10.3);
+    await t.rejects(fetchIntraday('sh600000', { date: '2026-06-04' }), /分时数据源全部失败/);
+    t.equal(seen.length, 1);
   });
 });
 
-QUnit.module('api.fetchKline', (hooks) => {
+QUnit.module('api.fetchKline (server only)', (hooks) => {
   let originalFetch;
+  let mock;
   hooks.beforeEach(() => {
+    mock = createMockStorage();
+    setStorageAdapter(mock);
+    klineCacheClear();
+    clearKlineRevalidateThrottle();
     originalFetch = globalThis.fetch;
   });
   hooks.afterEach(() => {
     globalThis.fetch = originalFetch;
+    klineCacheClear();
+    clearKlineRevalidateThrottle();
+    setStorageAdapter(null);
   });
+
+  const bars = [{ time: '2024-03-15', open: 1808, high: 1860, low: 1800, close: 1850, volume: 12500 }];
 
   QUnit.test('returns null without calling fetch when code is invalid', async (t) => {
     let called = false;
@@ -327,100 +244,53 @@ QUnit.module('api.fetchKline', (hooks) => {
     t.false(called);
   });
 
-  QUnit.test('fetches and parses Eastmoney kline JSON', async (t) => {
+  QUnit.test('asks /api/cache/kline and unwraps the envelope', async (t) => {
     let capturedUrl = null;
-    globalThis.fetch = (url) => {
-      capturedUrl = url;
-      return Promise.resolve({
-        ok: true,
-        json: () =>
-          Promise.resolve({
-            data: {
-              code: '600519',
-              market: 1,
-              name: '贵州茅台',
-              klines: [
-                '2024-03-15,1808.00,1850.00,1860.00,1800.00,12500,2310000000,3.31,2.21,40.00,0.62'
-              ]
-            }
-          })
-      });
+    globalThis.fetch = async (url) => {
+      capturedUrl = new URL(String(url), 'http://local');
+      return jsonResponse(serverEnvelope({ code: 'sh600519', name: '贵州茅台', items: bars,
+        coverage: { requiredDate: '2024-03-15', lastBarDate: '2024-03-15', gap: false, sources: ['eastmoney'] } }));
     };
     const out = await fetchKline('sh600519', { period: '1d' });
-    t.ok(capturedUrl && capturedUrl.includes('secid=1.600519'));
-    t.ok(capturedUrl.includes('klt=101'));
-    t.equal(out.code, 'sh600519');
-    t.equal(out.items.length, 1);
-    t.equal(out.items[0].close, 1850.00);
-  });
-
-  QUnit.test('falls back to Tencent kline when Eastmoney returns HTTP 500', async (t) => {
-    const seen = [];
-    globalThis.fetch = (url) => {
-      seen.push(url);
-      if (url.includes('/api/eastmoney-kline')) {
-        return Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
-      }
-      if (url.includes('/api/qq-kline')) {
-        return Promise.resolve({
-          ok: true,
-          json: () =>
-            Promise.resolve({
-              code: 0,
-              data: {
-                sh600519: {
-                  qfqday: [['2024-03-15', '1800', '1850', '1860', '1790', '50000']],
-                  qt: { sh600519: ['1', '贵州茅台'] }
-                }
-              }
-            })
-        });
-      }
-      return Promise.reject(new Error('unexpected ' + url));
-    };
-    const out = await fetchKline('sh600519', { period: '1d' });
-    t.ok(seen.some((u) => u.includes('/api/eastmoney-kline')), 'tried Eastmoney');
-    t.ok(seen.some((u) => u.includes('/api/qq-kline')), 'tried Tencent');
-    t.equal(out.code, 'sh600519');
-    t.equal(out.items.length, 1);
+    t.equal(capturedUrl.pathname, '/api/cache/kline');
+    t.equal(capturedUrl.searchParams.get('code'), 'sh600519');
+    t.equal(capturedUrl.searchParams.get('period'), '1d');
+    t.false(capturedUrl.searchParams.has('force'));
     t.equal(out.items[0].close, 1850);
+    t.false(out.stale);
+    t.equal(out.coverage.gap, false);
   });
 
-  QUnit.test('falls back to Tencent when Eastmoney returns empty kline', async (t) => {
-    const seen = [];
-    globalThis.fetch = (url) => {
-      seen.push(url);
-      if (url.includes('/api/eastmoney-kline')) {
-        return Promise.resolve({
-          ok: true,
-          json: () => Promise.resolve({ data: { code: '600519', market: 1, klines: [] } })
-        });
-      }
-      return Promise.resolve({
-        ok: true,
-        json: () =>
-          Promise.resolve({
-            data: {
-              sh600519: {
-                qfqday: [['2024-03-15', '100', '105', '106', '99', '1000']],
-                qt: { sh600519: ['1', 'X'] }
-              }
-            }
-          })
-      });
+  QUnit.test('a forced reload asks the server to bypass its cache', async (t) => {
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(new URL(String(url), 'http://local'));
+      return jsonResponse(serverEnvelope({ code: 'sh600519', items: bars }));
     };
-    const out = await fetchKline('sh600519', { period: '1d' });
-    t.equal(out.items.length, 1);
+    await fetchKline('sh600519', { period: '1d', forceRefresh: true });
+    t.equal(urls[0].searchParams.get('force'), '1');
   });
 
-  QUnit.test('throws when both Eastmoney and Tencent fail', async (t) => {
-    globalThis.fetch = () => Promise.resolve({ ok: false, status: 500, json: () => Promise.resolve({}) });
-    try {
-      await fetchKline('sh600519', { period: '1d' });
-      t.ok(false, 'should have thrown');
-    } catch (e) {
-      t.ok(/HTTP/.test(e.message) || /K 线/.test(e.message), `got: ${e.message}`);
-    }
+  QUnit.test('a server failure is reported with its message', async (t) => {
+    const seen = [];
+    globalThis.fetch = async (url) => {
+      seen.push(String(url));
+      return jsonResponse({ ok: false, error: 'Eastmoney kline breaker open' }, 502);
+    };
+    await t.rejects(fetchKline('sh600519', { period: '1d' }), /breaker open/);
+    t.equal(seen.length, 1, 'no browser-side upstream fallback');
+  });
+
+  QUnit.test('a stale server answer is shown but not kept in the browser cache', async (t) => {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return jsonResponse(serverEnvelope({ code: 'sh600519', items: bars }, { source: 'stale', stale: true }));
+    };
+    const first = await fetchKline('sh600519', { period: '1d' });
+    t.true(first.stale);
+    await fetchKline('sh600519', { period: '1d' });
+    t.equal(calls, 2, 'the second call asks the server again');
   });
 });
 
@@ -445,19 +315,15 @@ QUnit.module('api.fetchKline (Phase 8 cache + dedup + SWR)', (hooks) => {
   });
 
   function makeKlineResponse(n = 30) {
-    return {
-      data: {
-        code: '600519',
-        market: 1,
-        name: '贵州茅台',
-        klines: Array.from({ length: n }, (_, i) => {
-          // kline.js _parseKlineTime requires YYYY-MM-DD or YYYY-MM-DD HH:MM
-          const day = String((i % 28) + 1).padStart(2, '0');
-          const month = String(Math.floor(i / 28) + 1).padStart(2, '0');
-          return `2024-${month}-${day},100,101,102,99,1000,1000000,1,1.0,1.0,1.0`;
-        })
-      }
-    };
+    return serverEnvelope({
+      code: 'sh600519',
+      name: '贵州茅台',
+      items: Array.from({ length: n }, (_, i) => {
+        const day = String((i % 28) + 1).padStart(2, '0');
+        const month = String(Math.floor(i / 28) + 1).padStart(2, '0');
+        return { time: `2024-${month}-${day}`, open: 100, high: 102, low: 99, close: 101, volume: 1000 };
+      })
+    }, { generatedAt: Date.now() });
   }
 
   QUnit.test('in-flight dedup: same code+period called concurrently → 1 fetch', async (t) => {
@@ -486,10 +352,10 @@ QUnit.module('api.fetchKline (Phase 8 cache + dedup + SWR)', (hooks) => {
     let calls = 0;
     globalThis.fetch = async (url) => {
       calls++;
-      if (url.includes('sh600519') && url.includes('klt=101')) {
+      if (url.includes('sh600519') && url.includes('period=1d')) {
         return { ok: true, status: 200, json: async () => makeKlineResponse(30) };
       }
-      if (url.includes('sh600519') && url.includes('m5')) {
+      if (url.includes('sh600519') && url.includes('period=5m')) {
         return { ok: true, status: 200, json: async () => makeKlineResponse(60) };
       }
       if (url.includes('sz000001')) {

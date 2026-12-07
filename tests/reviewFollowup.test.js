@@ -6,6 +6,7 @@ import { renderLimitUpPage } from '../src/js/limitUpView.js';
 import { getVoiceEligibleCodes } from '../src/js/marketSession.js';
 import { createMomentumController } from '../src/js/controllers/momentumController.js';
 import { ChartRowManager, createChartState } from '../src/js/controllers/chartRowController.js';
+import { parseEastmoneyKline } from '../src/js/kline.js';
 
 QUnit.module('September 9 follow-up review', (hooks) => {
   hooks.beforeEach(() => {
@@ -64,8 +65,8 @@ QUnit.module('September 9 follow-up review', (hooks) => {
       const loading = manager.loadKline(code, { force: true });
       const replacement = createChartState();
       instances.set(code, replacement);
-      complete({ ok: true, json: async () => ({ data: { code: '600099', name: 'A',
-        klines: ['2026-09-08,10,10,11,9,100,1000,0'] } }) });
+      complete({ ok: true, json: async () => ({ ok: true, data: parseEastmoneyKline({ data: { code: '600099', name: 'A',
+        klines: ['2026-09-08,10,10,11,9,100,1000,0'] } }) }) });
       await loading;
       assert.equal(writes, 0, 'No data is sent to the current chart controller');
       assert.strictEqual(replacement.klineData, null);
@@ -108,8 +109,8 @@ QUnit.module('September 9 follow-up review', (hooks) => {
     const emitted = [];
     const unsubscribe = onKlineUpdated((code, period, data) => emitted.push(data.items[0].close));
     globalThis.fetch = () => new Promise(resolve => pending.push(resolve));
-    const reply = (close) => ({ ok: true, json: async () => ({ data: { code: '600000', name: 'A',
-      klines: [`2026-09-08,10,${close},12,9,100,1000,0`] } }) });
+    const reply = (close) => ({ ok: true, json: async () => ({ ok: true, data: parseEastmoneyKline({ data: { code: '600000', name: 'A',
+      klines: [`2026-09-08,10,${close},12,9,100,1000,0`] } }) }) });
     try {
       if (source === 'SWR') klineCacheSet('sh600000', '1d', { code: 'sh600000', items: [{ close: 9 }] });
       const ordinary = fetchKline('sh600000');

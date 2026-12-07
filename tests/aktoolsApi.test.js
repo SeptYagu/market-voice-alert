@@ -1,7 +1,5 @@
 import {
   buildAktoolsUrl,
-  buildAktoolsIntradayUrl,
-  buildAktoolsHistMinuteUrl,
   parseAktoolsLimitUpList,
   fetchAktoolsLimitUpList,
   parseAktoolsLimitUpReasonList,
@@ -642,28 +640,6 @@ QUnit.module('aktoolsApi.buildAktoolsUrl (dashed dates)', () => {
   QUnit.test('null date omits the param', (t) => {
     const url = buildAktoolsUrl('limitUp', { date: null });
     t.notOk(url.includes('date='), 'no date param');
-  });
-});
-
-QUnit.module('aktoolsApi.intraday url builders', () => {
-  QUnit.test('buildAktoolsIntradayUrl strips market prefix', (t) => {
-    t.equal(
-      buildAktoolsIntradayUrl('sh600519'),
-      '/api/aktools/api/public/stock_intraday_em?symbol=600519'
-    );
-    t.equal(
-      buildAktoolsIntradayUrl('000001'),
-      '/api/aktools/api/public/stock_intraday_em?symbol=000001'
-    );
-  });
-
-  QUnit.test('buildAktoolsHistMinuteUrl uses selected Beijing trading day range', (t) => {
-    const url = buildAktoolsHistMinuteUrl('sh600519', { date: '2026-06-05' });
-    t.ok(url.startsWith('/api/aktools/api/public/stock_zh_a_hist_min_em?'), url);
-    t.ok(url.includes('symbol=600519'), url);
-    t.ok(url.includes('start_date=2026-06-05+09%3A15%3A00'), url);
-    t.ok(url.includes('end_date=2026-06-05+15%3A00%3A00'), url);
-    t.ok(url.includes('period=1'), url);
   });
 });
 

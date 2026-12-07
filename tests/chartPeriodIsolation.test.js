@@ -1,5 +1,8 @@
 import { ChartRowManager, createChartState, applyLiveTickToKlineChart } from '../src/js/controllers/chartRowController.js';
-import { applyLiveQuoteToKline } from '../src/js/kline.js';
+import { applyLiveQuoteToKline, parseEastmoneyKline } from '../src/js/kline.js';
+
+// /api/cache/kline answer carrying what the server parsed from an Eastmoney body.
+const serverKline = (raw) => ({ ok: true, json: async () => ({ ok: true, data: parseEastmoneyKline(raw) }) });
 
 QUnit.module('chart period isolation regressions', () => {
   QUnit.test('failed first minute load automatically retries after recovery and respects pause/dispose', async t => {
@@ -17,8 +20,8 @@ QUnit.module('chart period isolation regressions', () => {
     globalThis.fetch = async () => {
       calls++;
       if (!recovered) throw new Error('temporary fixture outage');
-      return { ok: true, json: async () => ({ rc: 0, data: { code: '600524', market: 1,
-        name: 'fixture', klines: ['2026-09-30 10:00,100,101,102,99,200,20100,0,1'] } }) };
+      return serverKline({ rc: 0, data: { code: '600524', market: 1,
+        name: 'fixture', klines: ['2026-09-30 10:00,100,101,102,99,200,20100,0,1'] } });
     };
     const inst = createChartState('5m'); inst.selectedTradeDate = '2026-09-29';
     const map = new Map([['sh600524', inst]]);
@@ -148,8 +151,8 @@ QUnit.module('chart period isolation regressions', () => {
     let network = 0, fullRender = 0, intradayLoads = 0, allowed = true;
     globalThis.fetch = async () => {
       network++;
-      return { ok: true, json: async () => ({ rc: 0, data: { code: '600521', market: 1, name: 'fixture',
-        klines: ['2026-09-30 10:00,100,101,102,99,200,20100,0,1'] } }) };
+      return serverKline({ rc: 0, data: { code: '600521', market: 1, name: 'fixture',
+        klines: ['2026-09-30 10:00,100,101,102,99,200,20100,0,1'] } });
     };
     const inst = createChartState('5m');
     inst.selectedTradeDate = '2026-09-29'; inst.manualTradeDate = true;

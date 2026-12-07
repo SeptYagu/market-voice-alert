@@ -4,8 +4,7 @@ import { TENCENT_QUOTES_BODY_3 } from './fixtures/tencent-quotes.js';
 import { EASTMONEY_KLINE_BODY_SH600519 } from './fixtures/eastmoney-kline.js';
 import {
   AKTOOLS_INTRADAY_TICKS_SH600519,
-  AKTOOLS_HIST_MINUTE_SH600519,
-  EASTMONEY_TRENDS_BODY_SH600519
+  AKTOOLS_HIST_MINUTE_SH600519
 } from './fixtures/intraday.js';
 import {
   LIMIT_UP_BODY,
@@ -18,6 +17,12 @@ import {
   parseAktoolsLimitUpList,
   parseAktoolsLimitUpReasonList
 } from '../src/js/aktoolsApi.js';
+import { parseEastmoneyKline } from '../src/js/kline.js';
+
+// What /api/cache/kline answers: the server's parse of an upstream body.
+export function serverKlineEnvelope(body = EASTMONEY_KLINE_BODY_SH600519) {
+  return { ok: true, source: 'network', stale: false, generatedAt: Date.now(), ttlMs: 60_000, data: parseEastmoneyKline(body) };
+}
 
 const TRADE_DATES = [
   '2026-06-03',
@@ -122,9 +127,13 @@ export async function setupApiMocks(page) {
     });
   });
 
-  // K 线共享缓存在 e2e 中关闭，快速走下方已有 Eastmoney fixture。
+  // K 线只来自服务端共享缓存：返回服务端解析 Eastmoney fixture 后的结构。
   await page.route('**/api/cache/kline**', async (route) => {
-    await route.fulfill({ status: 404, body: 'mock shared kline disabled' });
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify(serverKlineEnvelope())
+    });
   });
 
   // 实时行情 (Tencent) - 真实 API 返回 GBK 编码的 JS
@@ -134,24 +143,6 @@ export async function setupApiMocks(page) {
       status: 200,
       contentType: 'application/javascript; charset=GBK',
       body: gbkBytes
-    });
-  });
-
-  // 东财 direct 分时备用源；必须放在 generic eastmoney-kline route 前面
-  await page.route('**/api/eastmoney-kline/qt/stock/trends2/get**', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(EASTMONEY_TRENDS_BODY_SH600519)
-    });
-  });
-
-  // K 线 (Eastmoney)
-  await page.route('**/api/eastmoney-kline**', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(EASTMONEY_KLINE_BODY_SH600519)
     });
   });
 
@@ -195,24 +186,6 @@ export async function setupApiMocks(page) {
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify(LIMIT_UP_REASONS_BODY)
-    });
-  });
-
-  // AKTools 分时成交明细：包含 09:15 集合竞价点
-  await page.route('**/api/aktools/api/public/stock_intraday_em**', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(AKTOOLS_INTRADAY_TICKS_SH600519)
-    });
-  });
-
-  // AKTools 历史 1 分钟备用源
-  await page.route('**/api/aktools/api/public/stock_zh_a_hist_min_em**', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(AKTOOLS_HIST_MINUTE_SH600519)
     });
   });
 

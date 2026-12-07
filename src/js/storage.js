@@ -492,9 +492,16 @@ function _persistKlineCacheWithFallback(obj, currentKey, currentEntry) {
 export function klineCacheSet(code, period, data) {
   if (!code || !period) return;
   if (!data || typeof data !== 'object' || !Array.isArray(data.items)) return;
+  // A stale server answer (every upstream failed) is shown once but never
+  // persisted: cached, it would look fresh for an hour and hide missing days.
+  if (data.stale === true) return;
   if (!_storage()) return;
   const key = `${code}|${period}`;
   const now = Date.now();
+  // Age counts from when the server built the data, not when the browser
+  // received it: a server cache entry 50 minutes old has 10 minutes left.
+  const generatedAt = Number(data.generatedAt);
+  const fetchedAt = Number.isFinite(generatedAt) && generatedAt > 0 && generatedAt <= now ? generatedAt : now;
   _klineAccessTimes.set(key, now);
   let obj;
   try {
@@ -506,7 +513,7 @@ export function klineCacheSet(code, period, data) {
     code,
     period,
     data,
-    fetchedAt: now,
+    fetchedAt,
     lastAccessedAt: now,
     lastBarTime: data.items.length ? data.items[data.items.length - 1].time : 0
   };

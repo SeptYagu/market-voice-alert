@@ -27,7 +27,8 @@ test('expanded limit-up chart survives broken/resealed moves and force reload by
       chartSame: chart === row.nextElementSibling, instanceSame: ctl === app.limitUpChartMgr.klineCtlMap.get(code) };
   });
   expect(result).toEqual({ broken: 'broken', resealed: '2', rowSame: true, chartSame: true, instanceSame: true });
-  const request = page.waitForRequest(req => req.url().includes('/api/eastmoney-kline/'));
+  // The reload button asks the server to bypass its cache.
+  const request = page.waitForRequest(req => req.url().includes('/api/cache/kline?') && req.url().includes('force=1'));
   await page.locator('#lu-chart-reload-sh600519').click();
   await request;
   await expect(page.locator('#lu-chart-host-sh600519 canvas').first()).toBeVisible();
