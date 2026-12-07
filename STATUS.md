@@ -9,6 +9,7 @@
   - 日 K 按服务端交易日历检查覆盖（`data.coverage`），缺日时尝试下一个源；支持 `/api/cache/kline?force=1`。
 - `0073ad9`（浏览器）：只调用 `/api/cache/*`；过期数据不落盘；缺日检测、强制重载与 `缺 YYYY-MM-DD` 状态；K 线状态显示数据时间。
 - 完整 `npm run ci`：lint、951/951 单测、80/80 浏览器测试、build 全通过。本机真实网络下 `sh600000` 2026-12-04 分时来自 `tencent-5day`，共 242 点。详见 [交接](docs/handoff/2026-12-07-intraday-kline-sourcing-handoff.md)。WorkBuddy 审查已废弃，不派发。
+- 线上 `49a87da` 已验收：东财与 AKTools 仍不可用的情况下，`sh600000` 的 2026-12-04 分时来自 `tencent-5day`（242 点），12-03 命中归档；日 K 来自 `tencent-modern`，`coverage.gap=false`。重启后的第一次日 K 请求因东财各主机连接超时而超过 30 秒（修复前已存在，见交接）。
 
 ## 2026-11-22 前后端与线上界面审查：两轮修复已上线并复核
 
