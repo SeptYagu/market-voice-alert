@@ -259,6 +259,85 @@ QUnit.module('kline sourcing: coverage and force', hooks => {
     assert.equal(again.source, 'cache', 'a second forced reload within 30 s reuses the answer');
   });
 
+  // Eastmoney stub: `mode` 'unreachable' (connect failure), 'hang' (never
+  // answers until the timeout aborts it), 'http502', or 'ok'.
+  function stubUpstreams(code, mode, calls) {
+    globalThis.fetch = async (raw, init = {}) => {
+      const url = new URL(raw);
+      if (url.hostname.includes('eastmoney')) {
+        calls.push(url.hostname);
+        if (mode === 'unreachable') throw new TypeError('fetch failed', { cause: { code: 'UND_ERR_CONNECT_TIMEOUT' } });
+        if (mode === 'hang') {
+          return new Promise((resolve, reject) => {
+            init.signal?.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+          });
+        }
+        if (mode === 'http502') return new Response('', { status: 502 });
+        return eastmoneyDaily(['2026-09-07', '2026-09-08']);
+      }
+      if (url.searchParams.get('param')) return legacyDaily(code, ['2026-09-07', '2026-09-08']);
+      throw new Error(`down: ${url.hostname}`);
+    };
+  }
+
+  QUnit.test('unreachable Eastmoney opens the breaker after one request', async assert => {
+    const calls = [];
+    stubUpstreams('sh600311', 'unreachable', calls);
+    const first = await klineInternal.fetchKlineNetwork('sh600311', '1d');
+    assert.equal(first.upstreamSource, 'tencent-legacy');
+    assert.equal(calls.length, 6, 'one round: 3 hosts x 2 attempts');
+    assert.ok(klineInternal.getEastmoneyBreakerState().disabledUntil > Date.now(), 'breaker open at once');
+    const second = await klineInternal.fetchKlineNetwork('sh600311', '1d');
+    assert.equal(second.upstreamSource, 'tencent-legacy');
+    assert.equal(calls.length, 6, 'the next request skips Eastmoney');
+  });
+
+  QUnit.test('a hanging Eastmoney costs at most its time budget', async assert => {
+    const calls = [];
+    klineInternal.setEastmoneyTimings({ attemptMs: 40, budgetMs: 100 });
+    stubUpstreams('sh600312', 'hang', calls);
+    const started = Date.now();
+    const result = await klineInternal.fetchKlineNetwork('sh600312', '1d');
+    assert.ok(Date.now() - started < 2000, `answered in ${Date.now() - started} ms`);
+    assert.equal(result.upstreamSource, 'tencent-legacy');
+    assert.ok(calls.length >= 1 && calls.length <= 3, `${calls.length} attempts fit in the budget`);
+    assert.ok(klineInternal.getEastmoneyBreakerState().disabledUntil > Date.now(), 'no host answered: breaker open');
+  });
+
+  QUnit.test('HTTP errors still need three failed rounds to open the breaker', async assert => {
+    const calls = [];
+    stubUpstreams('sh600313', 'http502', calls);
+    await klineInternal.fetchKlineNetwork('sh600313', '1d');
+    const state = klineInternal.getEastmoneyBreakerState();
+    assert.equal(state.failures, 1);
+    assert.equal(state.disabledUntil, 0, 'hosts answered: one strike only');
+  });
+
+  QUnit.test('after the cooldown one request probes Eastmoney; a failed probe doubles the cooldown', async assert => {
+    const calls = [];
+    klineInternal.setEastmoneyTimings({ attemptMs: 40, budgetMs: 100 });
+    for (let i = 0; i < 3; i++) klineInternal.recordEastmoneyFailure();
+    klineInternal.expireEastmoneyCooldown();
+    stubUpstreams('sh600314', 'hang', calls);
+    const [probe, other] = await Promise.all([
+      klineInternal.fetchKlineNetwork('sh600314', '1d'),
+      klineInternal.fetchKlineNetwork('sh600314', '1d')
+    ]);
+    assert.equal(probe.upstreamSource, 'tencent-legacy');
+    assert.equal(other.upstreamSource, 'tencent-legacy');
+    assert.ok(calls.length <= 3, `only the probe asked Eastmoney (${calls.length} attempts)`);
+    const state = klineInternal.getEastmoneyBreakerState();
+    assert.equal(state.trips, 2);
+    assert.false(state.probing);
+    assert.ok(state.disabledUntil - Date.now() > 90_000, 'second cooldown is two minutes');
+
+    klineInternal.expireEastmoneyCooldown();
+    stubUpstreams('sh600314', 'ok', calls);
+    const recovered = await klineInternal.fetchKlineNetwork('sh600314', '1d');
+    assert.equal(recovered.upstreamSource, 'eastmoney');
+    assert.deepEqual(klineInternal.getEastmoneyBreakerState(), { failures: 0, disabledUntil: 0, trips: 0, probing: false });
+  });
+
   QUnit.test('okEnvelope passes the upstream error of a stale answer through', assert => {
     const envelope = okEnvelope({ source: 'stale', stale: true, generatedAt: 1, ttlMs: 1, data: {}, upstreamError: 'HTTP 502' });
     assert.equal(envelope.upstreamError, 'HTTP 502');

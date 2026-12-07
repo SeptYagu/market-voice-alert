@@ -20,6 +20,12 @@ const KLINE_FIELDS1 = 'f1,f2,f3,f4,f5,f6';
 const KLINE_FIELDS2 = 'f51,f52,f53,f54,f55,f56,f57,f58,f59,f60,f61';
 const EASTMONEY_FAILURE_LIMIT = 3;
 const EASTMONEY_COOLDOWN_MS = 60 * 1000;
+const EASTMONEY_MAX_COOLDOWN_MS = 10 * 60 * 1000;
+// A healthy Eastmoney answers a 1000-bar request well under a second.
+const EASTMONEY_DEFAULT_TIMINGS = Object.freeze({ attemptMs: 4000, budgetMs: 6000 });
+let eastmoneyTimings = { ...EASTMONEY_DEFAULT_TIMINGS };
+let eastmoneyTrips = 0;
+let eastmoneyProbeInFlight = false;
 const TENCENT_MIN_REQUEST_INTERVAL_MS = 175;
 const TENCENT_WAF_COOLDOWN_MS = 30 * 1000;
 let eastmoneyFailures = 0;
@@ -87,44 +93,82 @@ export function getKlineTtlMs(period) {
 // Sources. Each returns parsed kline data with items, or throws.
 // ---------------------------------------------------------------------------
 
+function tripEastmoneyBreaker() {
+  eastmoneyFailures = Math.max(eastmoneyFailures, EASTMONEY_FAILURE_LIMIT);
+  eastmoneyTrips += 1;
+  // A host that stays down is retried less and less often: 1, 2, 4 … 10 min.
+  const cooldown = Math.min(EASTMONEY_COOLDOWN_MS * 2 ** (eastmoneyTrips - 1), EASTMONEY_MAX_COOLDOWN_MS);
+  eastmoneyDisabledUntil = Date.now() + cooldown;
+}
+
+function resetEastmoneyBreakerState() {
+  eastmoneyFailures = 0;
+  eastmoneyDisabledUntil = 0;
+  eastmoneyTrips = 0;
+  eastmoneyProbeInFlight = false;
+}
+
+// 2026-12-07: with every Eastmoney host unreachable from the VPS, each request
+// waited for 3 hosts x 2 attempts x the 12 s default timeout before Tencent
+// was asked (first K-line after a restart took over 30 s), the breaker needed
+// three such requests to open, and after its cooldown it closed completely,
+// so the slow cycle repeated every minute. Now:
+// - each attempt has a short timeout and the whole source a time budget;
+// - a round in which no host answered at all (connect failures/timeouts)
+//   opens the breaker at once; HTTP errors still count one strike per round;
+// - after the cooldown a single request probes Eastmoney (others skip it),
+//   and a failed probe reopens the breaker with a doubled cooldown.
 async function fetchEastmoneyKlineSource(code, period, signal) {
   if (!buildEastmoneyKlineUrl(code, period)) throw new Error('Eastmoney kline: unsupported code');
-  if (eastmoneyDisabledUntil > 0 && Date.now() >= eastmoneyDisabledUntil) {
-    eastmoneyDisabledUntil = 0;
-    eastmoneyFailures = 0;
+  let probing = false;
+  if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) {
+    if (Date.now() < eastmoneyDisabledUntil || eastmoneyProbeInFlight) throw new Error('Eastmoney kline breaker open');
+    eastmoneyProbeInFlight = true;
+    probing = true;
   }
-  if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) throw new Error('Eastmoney kline breaker open');
-  // 2026-09-10: the push2his main host drops programmatic connections
-  // (socket resets, 0/10 in live probes) while the 90.push2his mirror is
-  // healthy (9/10). Rotate hosts and only count one failure after a full
-  // host round fails, so a single bad round does not trip the breaker.
-  const hosts = ['push2his.eastmoney.com', '90.push2his.eastmoney.com', 'push2delay.eastmoney.com'];
-  let lastRoundError = null;
-  for (const host of hosts) {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        const json = await fetchJson(buildEastmoneyKlineUrl(code, period, host), signal, {
-          referer: 'https://quote.eastmoney.com/',
-          'user-agent': 'Mozilla/5.0'
-        });
-        const parsed = parseEastmoneyKline(json);
-        if (parsed && parsed.items && parsed.items.length) {
-          eastmoneyFailures = 0;
-          eastmoneyDisabledUntil = 0;
-          return parsed;
+  try {
+    // 2026-09-10: the push2his main host drops programmatic connections
+    // (socket resets, 0/10 in live probes) while the 90.push2his mirror is
+    // healthy (9/10). Rotate hosts and only count one failure after a full
+    // host round fails, so a single bad round does not trip the breaker.
+    const hosts = ['push2his.eastmoney.com', '90.push2his.eastmoney.com', 'push2delay.eastmoney.com'];
+    const deadline = Date.now() + eastmoneyTimings.budgetMs;
+    let lastRoundError = null;
+    let answered = false;
+    for (const host of hosts) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        try {
+          const res = await fetchWithTimeout(buildEastmoneyKlineUrl(code, period, host), {
+            signal,
+            timeoutMs: Math.min(eastmoneyTimings.attemptMs, remaining),
+            headers: { referer: 'https://quote.eastmoney.com/', 'user-agent': 'Mozilla/5.0' }
+          });
+          answered = true;
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const parsed = parseEastmoneyKline(await res.json());
+          if (parsed && parsed.items && parsed.items.length) {
+            resetEastmoneyBreakerState();
+            return parsed;
+          }
+          lastRoundError = new Error('Empty Eastmoney kline response');
+        } catch (e) {
+          if (e && e.name === 'AbortError') throw e;
+          lastRoundError = e;
         }
-        lastRoundError = new Error('Empty Eastmoney kline response');
-      } catch (e) {
-        if (e && e.name === 'AbortError') throw e;
-        lastRoundError = e;
       }
     }
+    if (!answered || probing) {
+      tripEastmoneyBreaker();
+    } else {
+      eastmoneyFailures += 1;
+      if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) tripEastmoneyBreaker();
+    }
+    throw lastRoundError || new Error('Eastmoney kline failed');
+  } finally {
+    if (probing) eastmoneyProbeInFlight = false;
   }
-  eastmoneyFailures += 1;
-  if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) {
-    eastmoneyDisabledUntil = Date.now() + EASTMONEY_COOLDOWN_MS;
-  }
-  throw lastRoundError || new Error('Eastmoney kline failed');
 }
 
 async function fetchTencentModernKlineSource(code, period, signal) {
@@ -340,17 +384,23 @@ export async function getKlineDataForMomentum(code, signal, targetDate) {
 }
 
 export const _internal = {
-  getEastmoneyBreakerState: () => ({ failures: eastmoneyFailures, disabledUntil: eastmoneyDisabledUntil }),
+  getEastmoneyBreakerState: () => ({
+    failures: eastmoneyFailures,
+    disabledUntil: eastmoneyDisabledUntil,
+    trips: eastmoneyTrips,
+    probing: eastmoneyProbeInFlight
+  }),
   recordEastmoneyFailure: () => {
     eastmoneyFailures += 1;
-    if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) {
-      eastmoneyDisabledUntil = Date.now() + EASTMONEY_COOLDOWN_MS;
-    }
+    if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) tripEastmoneyBreaker();
   },
   resetEastmoneyBreaker: () => {
-    eastmoneyFailures = 0;
-    eastmoneyDisabledUntil = 0;
+    resetEastmoneyBreakerState();
+    eastmoneyTimings = { ...EASTMONEY_DEFAULT_TIMINGS };
   },
+  // Tests shrink the Eastmoney timeouts instead of waiting seconds.
+  setEastmoneyTimings: (timings) => { eastmoneyTimings = { ...eastmoneyTimings, ...timings }; },
+  expireEastmoneyCooldown: () => { if (eastmoneyDisabledUntil) eastmoneyDisabledUntil = Date.now() - 1; },
   resetTencentCooldowns: () => {
     nextTencentRequestAt = 0;
     tencentModernDisabledUntil = 0;
