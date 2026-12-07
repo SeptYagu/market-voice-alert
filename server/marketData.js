@@ -7,7 +7,13 @@ import {
   toAktoolsDate
 } from '../src/js/aktoolsApi.js';
 import { parseTradeCalendar } from '../src/js/tradeCalendar.js';
-import { parseEastmoneyTrends, parseTencentMinute, parseTencent, toEastmoneySecId } from '../src/js/parser.js';
+import {
+  parseEastmoneyTrends,
+  parseTencentFiveDayMinute,
+  parseTencentMinute,
+  parseTencent,
+  toEastmoneySecId
+} from '../src/js/parser.js';
 import { fetchWithTimeout, normalizeCodeParam, mapLimit } from './utils.js';
 
 const AKTOOLS_BASE = process.env.AKTOOLS_BASE || 'http://127.0.0.1:8888';
@@ -21,6 +27,7 @@ const EASTMONEY_TRENDS_HOSTS = Object.freeze([
   'push2delay.eastmoney.com'
 ]);
 const TENCENT_MINUTE_BASE = 'https://web.ifzq.gtimg.cn/appstock/app/minute/query';
+const TENCENT_FIVE_DAY_BASE = 'https://web.ifzq.gtimg.cn/appstock/app/day/query';
 const EASTMONEY_TRENDS_FIELDS1 = 'f1,f2,f3,f4,f5,f6,f7,f8,f9,f10,f11,f12,f13';
 const EASTMONEY_TRENDS_FIELDS2 = 'f51,f52,f53,f54,f55,f56,f57,f58';
 const TENCENT_QUOTE_BASE = 'https://qt.gtimg.cn/q=';
@@ -228,4 +235,16 @@ export async function fetchTencentIntradayMinutes(opts = {}) {
   const url = `${TENCENT_MINUTE_BASE}?code=${encodeURIComponent(code)}`;
   const json = await fetchJson(url, opts.signal, 3500);
   return parseTencentMinute(json, { ...opts, code });
+}
+
+// Tencent day/query: the last five trading days of minute data for an
+// A-share (stocks, ETFs and indexes). 2026-12-07: returned 12-01..12-07 while
+// every Eastmoney host and AKTools were failing from the VPS, so it is the
+// primary source for recent past days. Returns [] for non A-share codes.
+export async function fetchTencentFiveDayMinutes(opts = {}) {
+  const code = normalizeCodeParam(opts.code);
+  if (!code || !/^(sh|sz|bj)\d{6}$/.test(code)) return [];
+  const url = `${TENCENT_FIVE_DAY_BASE}?code=${encodeURIComponent(code)}`;
+  const json = await fetchJson(url, opts.signal, 3500);
+  return parseTencentFiveDayMinute(json, { code, name: opts.name });
 }

@@ -5,6 +5,7 @@ import { extname, join, normalize } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { getCachedTradeCalendar } from './calendarService.js';
 import { getCachedIntraday } from './intradayService.js';
+import { recordChartView, startIntradayArchiveScheduler } from './intradayArchiveJob.js';
 import { getCachedKline } from './klineService.js';
 import { getCachedLimitUp, getCachedLimitUpReasons } from './limitUpService.js';
 import {
@@ -143,13 +144,16 @@ export async function handleCacheRequest(req, res) {
       const result = await getCachedKline({
         code: url.searchParams.get('code'),
         period: url.searchParams.get('period') || '1d',
+        force: url.searchParams.get('force') === '1',
         signal: undefined
       });
+      recordChartView(url.searchParams.get('code'));
       jsonResponse(res, 200, okEnvelope(result));
       return;
     }
 
     if (path === '/api/cache/intraday') {
+      recordChartView(url.searchParams.get('code'));
       const result = await getCachedIntraday({
         code: url.searchParams.get('code'),
         date: url.searchParams.get('date'),
@@ -414,6 +418,7 @@ export function startBackgroundJobs() {
   startDiagnostics();
   if (process.env.DISABLE_BACKGROUND_JOBS === '1') return;
   startMomentumScheduler();
+  startIntradayArchiveScheduler();
 }
 
 export function observeDiagnosticRequest(req, res) {

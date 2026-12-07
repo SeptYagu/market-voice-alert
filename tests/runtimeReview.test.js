@@ -33,7 +33,7 @@ QUnit.module('runtime review regressions', hooks => {
     globalThis.fetch = async () => { throw new Error('upstream offline'); };
     const morning = { time: parseBeijingDateTimeToChartSeconds('2026-09-08 10:30'), close: 10, volume: 100 };
     const minuteKey = ['kline', code, '1m.json'];
-    const archiveKey = ['intraday', code, '20260908-0p0000.json'];
+    const archiveKey = ['intraday', code, '20260908.json'];
     await writeCache(minuteKey, { generatedAt: Date.parse('2026-09-08T02:30:00Z'), data: { items: [morning] } });
     const partial = await getCachedIntraday({ code, date: '20260908' });
     assert.true(partial.stale, 'old minute data is explicitly stale');

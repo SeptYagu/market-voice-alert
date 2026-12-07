@@ -2,11 +2,14 @@ import { toEastmoneySecId } from '../src/js/parser.js';
 import {
   buildTencentKlineUrl,
   buildTencentYearKlineUrl,
+  getLastKlineDate,
   parseEastmoneyKline,
   parseTencentKlineAssignment,
   parseTencentKline,
   periodToKlt
 } from '../src/js/kline.js';
+import { getBeijingDate } from '../src/js/time.js';
+import { resolveLatestTradingDate, shiftTradingDate } from '../src/js/tradeCalendar.js';
 import { getOrRefresh, readCache } from './cacheStore.js';
 import { beijingDateKey, fetchWithTimeout, normalizeCodeParam, normalizeDateKey, sanitizeSegment } from './utils.js';
 
@@ -80,89 +83,93 @@ export function getKlineTtlMs(period) {
   return MINUTE_PERIODS.has(period) ? MINUTE_KLINE_TTL_MS : LONG_KLINE_TTL_MS;
 }
 
-async function fetchKlineNetwork(code, period, signal) {
-  const emUrl = buildEastmoneyKlineUrl(code, period);
-  if (emUrl) {
-    if (eastmoneyDisabledUntil > 0 && Date.now() >= eastmoneyDisabledUntil) {
-      eastmoneyDisabledUntil = 0;
-      eastmoneyFailures = 0;
-    }
-    if (eastmoneyFailures < EASTMONEY_FAILURE_LIMIT) {
-      // 2026-09-10: the push2his main host drops programmatic connections
-      // (socket resets, 0/10 in live probes) while the 90.push2his mirror is
-      // healthy (9/10). Rotate hosts and only count one failure after a full
-      // host round fails, so a single bad round does not trip the breaker.
-      const hosts = ['push2his.eastmoney.com', '90.push2his.eastmoney.com', 'push2delay.eastmoney.com'];
-      let lastRoundError = null;
-      for (const host of hosts) {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try {
-            const json = await fetchJson(buildEastmoneyKlineUrl(code, period, host), signal, {
-              referer: 'https://quote.eastmoney.com/',
-              'user-agent': 'Mozilla/5.0'
-            });
-            const parsed = parseEastmoneyKline(json);
-            if (parsed && parsed.items && parsed.items.length) {
-              eastmoneyFailures = 0;
-              eastmoneyDisabledUntil = 0;
-              return { ...parsed, upstreamSource: 'eastmoney' };
-            }
-            lastRoundError = new Error('Empty Eastmoney kline response');
-          } catch (e) {
-            if (e && e.name === 'AbortError') throw e;
-            lastRoundError = e;
-          }
-        }
-      }
-      eastmoneyFailures += 1;
-      if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) {
-        eastmoneyDisabledUntil = Date.now() + EASTMONEY_COOLDOWN_MS;
-      }
-      void lastRoundError;
-    }
-  }
+// ---------------------------------------------------------------------------
+// Sources. Each returns parsed kline data with items, or throws.
+// ---------------------------------------------------------------------------
 
-  if (period === '1d') {
-    const currentYear = Number(beijingDateKey().slice(0, 4));
-    const modernUrl = buildTencentYearKlineUrl(code, currentYear);
-    let modernError = null;
+async function fetchEastmoneyKlineSource(code, period, signal) {
+  if (!buildEastmoneyKlineUrl(code, period)) throw new Error('Eastmoney kline: unsupported code');
+  if (eastmoneyDisabledUntil > 0 && Date.now() >= eastmoneyDisabledUntil) {
+    eastmoneyDisabledUntil = 0;
+    eastmoneyFailures = 0;
+  }
+  if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) throw new Error('Eastmoney kline breaker open');
+  // 2026-09-10: the push2his main host drops programmatic connections
+  // (socket resets, 0/10 in live probes) while the 90.push2his mirror is
+  // healthy (9/10). Rotate hosts and only count one failure after a full
+  // host round fails, so a single bad round does not trip the breaker.
+  const hosts = ['push2his.eastmoney.com', '90.push2his.eastmoney.com', 'push2delay.eastmoney.com'];
+  let lastRoundError = null;
+  for (const host of hosts) {
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        await waitForTencentSlot('modern');
-        const text = await fetchText(modernUrl, signal, {
-          referer: 'https://gu.qq.com/',
+        const json = await fetchJson(buildEastmoneyKlineUrl(code, period, host), signal, {
+          referer: 'https://quote.eastmoney.com/',
           'user-agent': 'Mozilla/5.0'
         });
-        const parsed = parseTencentKlineAssignment(text, period);
-        if (!parsed || !parsed.items || !parsed.items.length) throw new Error('Empty Tencent modern kline response');
-        if (parsed.items.length < 60) {
-          try {
-            const prevYearUrl = buildTencentYearKlineUrl(code, currentYear - 1);
-            const prevText = await fetchText(prevYearUrl, signal, {
-              referer: 'https://gu.qq.com/',
-              'user-agent': 'Mozilla/5.0'
-            });
-            const prevParsed = parseTencentKlineAssignment(prevText, period);
-            if (prevParsed && Array.isArray(prevParsed.items) && prevParsed.items.length) {
-              const currentTimes = new Set(parsed.items.map((it) => it.time));
-              const olderItems = prevParsed.items.filter((it) => !currentTimes.has(it.time));
-              parsed.items = [...olderItems, ...parsed.items].sort((a, b) => (a.time < b.time ? -1 : 1));
-            }
-          } catch {
-            // Keep current year items if previous year cannot be reached
-          }
+        const parsed = parseEastmoneyKline(json);
+        if (parsed && parsed.items && parsed.items.length) {
+          eastmoneyFailures = 0;
+          eastmoneyDisabledUntil = 0;
+          return parsed;
         }
-        return { ...parsed, upstreamSource: 'tencent-modern' };
-      } catch (error) {
-        if (error && error.name === 'AbortError') throw error;
-        modernError = error;
+        lastRoundError = new Error('Empty Eastmoney kline response');
+      } catch (e) {
+        if (e && e.name === 'AbortError') throw e;
+        lastRoundError = e;
       }
     }
-    if (modernError && /HTTP 501/.test(modernError.message || '')) {
-      tencentModernDisabledUntil = Math.max(tencentModernDisabledUntil, Date.now() + TENCENT_WAF_COOLDOWN_MS);
+  }
+  eastmoneyFailures += 1;
+  if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) {
+    eastmoneyDisabledUntil = Date.now() + EASTMONEY_COOLDOWN_MS;
+  }
+  throw lastRoundError || new Error('Eastmoney kline failed');
+}
+
+async function fetchTencentModernKlineSource(code, period, signal) {
+  const currentYear = Number(beijingDateKey().slice(0, 4));
+  const modernUrl = buildTencentYearKlineUrl(code, currentYear);
+  let modernError = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      await waitForTencentSlot('modern');
+      const text = await fetchText(modernUrl, signal, {
+        referer: 'https://gu.qq.com/',
+        'user-agent': 'Mozilla/5.0'
+      });
+      const parsed = parseTencentKlineAssignment(text, period);
+      if (!parsed || !parsed.items || !parsed.items.length) throw new Error('Empty Tencent modern kline response');
+      if (parsed.items.length < 60) {
+        try {
+          const prevYearUrl = buildTencentYearKlineUrl(code, currentYear - 1);
+          const prevText = await fetchText(prevYearUrl, signal, {
+            referer: 'https://gu.qq.com/',
+            'user-agent': 'Mozilla/5.0'
+          });
+          const prevParsed = parseTencentKlineAssignment(prevText, period);
+          if (prevParsed && Array.isArray(prevParsed.items) && prevParsed.items.length) {
+            const currentTimes = new Set(parsed.items.map((it) => it.time));
+            const olderItems = prevParsed.items.filter((it) => !currentTimes.has(it.time));
+            parsed.items = [...olderItems, ...parsed.items].sort((a, b) => (a.time < b.time ? -1 : 1));
+          }
+        } catch {
+          // Keep current year items if previous year cannot be reached
+        }
+      }
+      return parsed;
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw error;
+      modernError = error;
     }
   }
+  if (modernError && /HTTP 501/.test(modernError.message || '')) {
+    tencentModernDisabledUntil = Math.max(tencentModernDisabledUntil, Date.now() + TENCENT_WAF_COOLDOWN_MS);
+  }
+  throw modernError || new Error('Tencent modern kline failed');
+}
 
+async function fetchTencentLegacyKlineSource(code, period, signal) {
   const txUrl = toAbsoluteTencentUrl(buildTencentKlineUrl(code, { period }));
   if (!txUrl) throw new Error('No available kline upstream');
   let lastError = null;
@@ -175,7 +182,7 @@ async function fetchKlineNetwork(code, period, signal) {
       });
       const parsed = parseTencentKline(json, period);
       if (!parsed || !parsed.items || !parsed.items.length) throw new Error('Empty kline response');
-      return { ...parsed, upstreamSource: 'tencent-legacy' };
+      return parsed;
     } catch (error) {
       if (error && error.name === 'AbortError') throw error;
       lastError = error;
@@ -188,7 +195,68 @@ async function fetchKlineNetwork(code, period, signal) {
   throw lastError || new Error('Empty kline response');
 }
 
-export async function getCachedKline({ code: rawCode, period = '1d', signal } = {}) {
+export const KLINE_SOURCES = Object.freeze([
+  Object.freeze({ id: 'eastmoney', fetch: fetchEastmoneyKlineSource }),
+  Object.freeze({ id: 'tencent-modern', periods: Object.freeze(['1d']), fetch: fetchTencentModernKlineSource }),
+  Object.freeze({ id: 'tencent-legacy', fetch: fetchTencentLegacyKlineSource })
+]);
+
+// Walks the sources in order. Without `requiredDate` the first non-empty
+// answer wins (momentum scans rely on that). With it, an answer whose last
+// bar is older than `requiredDate` is kept only as a fallback while the next
+// source is tried: one upstream lagging a day used to leave a silent hole in
+// the chart. When every source agrees the day is missing (a suspension), the
+// best answer is returned with coverage.gap = true.
+async function fetchKlineNetwork(code, period, signal, { requiredDate = '' } = {}) {
+  let best = null;
+  let lastError = null;
+  const answered = [];
+  for (const source of KLINE_SOURCES) {
+    if (source.periods && !source.periods.includes(period)) continue;
+    try {
+      const parsed = await source.fetch(code, period, signal);
+      if (!parsed || !Array.isArray(parsed.items) || !parsed.items.length) continue;
+      answered.push(source.id);
+      const result = { ...parsed, upstreamSource: source.id };
+      if (!requiredDate) return result;
+      const lastBarDate = getLastKlineDate(result.items);
+      if (lastBarDate >= requiredDate) return withCoverage(result, requiredDate, lastBarDate, false, answered);
+      if (!best || lastBarDate > best.lastBarDate) best = { result, lastBarDate };
+    } catch (error) {
+      if (error && error.name === 'AbortError') throw error;
+      lastError = error;
+    }
+  }
+  if (best) return withCoverage(best.result, requiredDate, best.lastBarDate, true, answered);
+  throw lastError || new Error('Empty kline response');
+}
+
+function withCoverage(result, requiredDate, lastBarDate, gap, sources) {
+  return { ...result, coverage: { requiredDate, lastBarDate, gap, sources: [...sources] } };
+}
+
+// The last closed trading day a daily K-line must contain: yesterday's
+// trading day while today is a trading day (today's bar may legitimately be
+// missing or still forming), otherwise the latest trading day. Uses only the
+// cached server calendar; without one the check is skipped rather than
+// guessing holidays from weekdays.
+export async function resolveRequiredDailyDate(now = new Date()) {
+  const cached = await readCache(['calendar', 'trade-dates.json'], { skipTouch: true });
+  const dates = cached && cached.data && Array.isArray(cached.data.dates) ? cached.data.dates : [];
+  return requiredDailyDateFromCalendar(dates, now);
+}
+
+export function requiredDailyDateFromCalendar(dates, now = new Date()) {
+  if (!Array.isArray(dates) || !dates.length) return '';
+  const today = getBeijingDate(now);
+  if (today < dates[0] || today > dates[dates.length - 1]) return '';
+  const latest = resolveLatestTradingDate(today, dates);
+  return latest === today ? shiftTradingDate(today, -1, dates) : latest;
+}
+
+const FORCE_MIN_AGE_MS = Object.freeze({ minute: 10 * 1000, long: 30 * 1000 });
+
+export async function getCachedKline({ code: rawCode, period = '1d', signal, force = false, now = new Date() } = {}) {
   const code = normalizeCodeParam(rawCode);
   const safePeriod = sanitizeSegment(period);
   if (!code || !safePeriod || periodToKlt(safePeriod) === null) {
@@ -196,11 +264,18 @@ export async function getCachedKline({ code: rawCode, period = '1d', signal } = 
     err.statusCode = 400;
     throw err;
   }
+  const requiredDate = safePeriod === '1d' ? await resolveRequiredDailyDate(now) : '';
 
   const result = await getOrRefresh(
     ['kline', code, `${safePeriod}.json`],
     getKlineTtlMs(safePeriod),
-    () => fetchKlineNetwork(code, safePeriod, signal)
+    () => fetchKlineNetwork(code, safePeriod, signal, { requiredDate }),
+    {
+      force: !!force,
+      // A forced reload still reuses an answer a few seconds old, so the
+      // reload button and the 15 s minute refresh cannot hammer upstreams.
+      forceMinAgeMs: MINUTE_PERIODS.has(safePeriod) ? FORCE_MIN_AGE_MS.minute : FORCE_MIN_AGE_MS.long
+    }
   );
   return result;
 }
@@ -275,5 +350,11 @@ export const _internal = {
   resetEastmoneyBreaker: () => {
     eastmoneyFailures = 0;
     eastmoneyDisabledUntil = 0;
-  }
+  },
+  resetTencentCooldowns: () => {
+    nextTencentRequestAt = 0;
+    tencentModernDisabledUntil = 0;
+    tencentLegacyDisabledUntil = 0;
+  },
+  fetchKlineNetwork
 };

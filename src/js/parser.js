@@ -607,10 +607,55 @@ export function parseTencentMinute(json, opts = {}) {
     ? Number(qt[4])
     : (Number.isFinite(Number(opts.prevClose)) ? Number(opts.prevClose) : 0);
 
+  return {
+    code,
+    name: (qt && qt[1]) || code,
+    source: 'tencent-minute',
+    preClose: prevClose,
+    items: parseTencentMinuteRows(dataDate, day.data, prevClose)
+  };
+}
+
+// Tencent appstock/app/day/query: the last five trading days of minute rows in
+// the same "HHmm price cumVolume cumAmount" format as minute/query, one entry
+// per day with that day's own previous close (`prec`). It does not depend on
+// Eastmoney, so it is the primary source for recent past days.
+// Returns [{ date:'YYYY-MM-DD', code, name, source, preClose, items }], oldest
+// first; [] for any malformed payload.
+export function parseTencentFiveDayMinute(json, opts = {}) {
+  const code = typeof opts.code === 'string' ? opts.code.toLowerCase() : '';
+  const payload = json && json.data && code ? json.data[code] : null;
+  const days = payload && Array.isArray(payload.data) ? payload.data : [];
+  const qt = payload && payload.qt && payload.qt[code];
+  const name = (qt && qt[1]) || (typeof opts.name === 'string' && opts.name) || code;
+  const out = [];
+  for (const day of days) {
+    const dataDate = day && typeof day.date === 'string' ? day.date : '';
+    if (!/^\d{8}$/.test(dataDate) || !Array.isArray(day.data) || !day.data.length) continue;
+    const prec = Number(day.prec);
+    const preClose = Number.isFinite(prec) && prec > 0 ? prec : 0;
+    const items = parseTencentMinuteRows(dataDate, day.data, preClose);
+    if (!items.length) continue;
+    out.push({
+      date: `${dataDate.slice(0, 4)}-${dataDate.slice(4, 6)}-${dataDate.slice(6, 8)}`,
+      code,
+      name,
+      source: 'tencent-5day',
+      preClose,
+      items
+    });
+  }
+  return out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+}
+
+// Shared row loop for both Tencent minute payloads.
+// Volume/amount are day-cumulative — diff them into per-minute values.
+export function parseTencentMinuteRows(dataDate, rows, prevClose) {
   const items = [];
+  if (!/^\d{8}$/.test(String(dataDate || '')) || !Array.isArray(rows)) return items;
   let prevCumVolume = 0;
   let prevCumAmount = 0;
-  for (const row of day.data) {
+  for (const row of rows) {
     if (typeof row !== 'string') continue;
     const parts = row.trim().split(/\s+/);
     if (parts.length < 2) continue;
@@ -647,12 +692,6 @@ export function parseTencentMinute(json, opts = {}) {
       changePercent: percent
     });
   }
-  return {
-    code,
-    name: (qt && qt[1]) || code,
-    source: 'tencent-minute',
-    preClose: prevClose,
-    items
-  };
+  return items;
 }
 

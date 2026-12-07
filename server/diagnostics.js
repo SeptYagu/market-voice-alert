@@ -18,7 +18,9 @@ export function safeLocation(value) {
   try {
     const url = new URL(String(value), 'http://local');
     if (url.hostname.endsWith('.eastmoney.com')) return 'eastmoney';
-    if (url.hostname.endsWith('.gtimg.cn')) return 'tencent';
+    // proxy.finance.qq.com serves Tencent's yearly daily K-line; it used to be
+    // logged as "application", which hid Tencent K-line failures.
+    if (url.hostname.endsWith('.gtimg.cn') || url.hostname.endsWith('.finance.qq.com')) return 'tencent';
     if (url.hostname.endsWith('.sinajs.cn')) return 'sina';
     if (url.hostname === 'vip.stock.finance.sina.com.cn') return 'sina';
     if (url.port === '8888') return 'aktools';

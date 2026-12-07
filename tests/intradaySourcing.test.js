@@ -1,0 +1,267 @@
+import { readFileSync } from 'node:fs';
+import { readCache, writeCache } from '../server/cacheStore.js';
+import {
+  archiveIntradayDays,
+  getCachedIntraday,
+  intradayArchiveParts
+} from '../server/intradayService.js';
+import {
+  _internal as archiveJobInternal,
+  getRecentChartCodes,
+  maybeRunScheduledArchive,
+  recordChartView,
+  runIntradayArchive
+} from '../server/intradayArchiveJob.js';
+import {
+  _internal as klineInternal,
+  getCachedKline,
+  requiredDailyDateFromCalendar
+} from '../server/klineService.js';
+import { okEnvelope } from '../server/utils.js';
+import { parseTencentFiveDayMinute } from '../src/js/parser.js';
+import { chartSecondsToTime, chartTimeToDate, parseBeijingDateTimeToChartSeconds } from '../src/js/time.js';
+
+// Real day/query capture (trimmed, dates shifted to 2026-09-02..08).
+const FIXTURE = JSON.parse(readFileSync(new URL('./fixtures/tencent/day-query-sh600000.json', import.meta.url), 'utf8'));
+
+function fixtureFor(code) {
+  const payload = FIXTURE.data.sh600000;
+  return { ...FIXTURE, data: { [code]: { ...payload, qt: { [code]: payload.qt.sh600000 } } } };
+}
+
+function isFiveDayRequest(url) {
+  return url.hostname.endsWith('gtimg.cn') && url.pathname.includes('/day/query');
+}
+
+function completeDay(dateDash, { preClose = 0, close = 10.5 } = {}) {
+  return {
+    code: 'x',
+    source: 'eastmoney-trends2',
+    preClose,
+    items: ['10:30', '15:00'].map((hhmm) => ({
+      time: parseBeijingDateTimeToChartSeconds(`${dateDash} ${hhmm}`),
+      close,
+      price: close
+    }))
+  };
+}
+
+QUnit.module('intraday sourcing: Tencent five-day minutes', hooks => {
+  let original;
+  hooks.beforeEach(() => { original = globalThis.fetch; });
+  hooks.afterEach(() => { globalThis.fetch = original; });
+
+  QUnit.test('parseTencentFiveDayMinute returns every day oldest first with its own prevClose', assert => {
+    const days = parseTencentFiveDayMinute(FIXTURE, { code: 'sh600000' });
+    assert.deepEqual(days.map(d => d.date), ['2026-09-02', '2026-09-03', '2026-09-04', '2026-09-07', '2026-09-08']);
+    const day = days.find(d => d.date === '2026-09-07');
+    assert.equal(day.name, '浦发银行');
+    assert.equal(day.source, 'tencent-5day');
+    assert.equal(day.preClose, 10.35, 'prec is the previous close of that day');
+    assert.equal(chartTimeToDate(day.items[0].time), '2026-09-07');
+    assert.equal(chartSecondsToTime(day.items[0].time), '09:30');
+    assert.equal(day.items[0].price, 10.4);
+    assert.equal(day.items[1].volume, Number(FIXTURE.data.sh600000.data[1].data[1].split(' ')[2]) - 13381,
+      'cumulative volume is diffed per minute');
+    assert.deepEqual(parseTencentFiveDayMinute({ data: {} }, { code: 'sh600000' }), []);
+    assert.deepEqual(parseTencentFiveDayMinute(null, { code: 'sh600000' }), []);
+  });
+
+  QUnit.test('incident: a past day loads from Tencent while Eastmoney and AKTools are down', async assert => {
+    const code = 'sh600101';
+    const hosts = [];
+    globalThis.fetch = async raw => {
+      const url = new URL(raw);
+      hosts.push(url.hostname);
+      if (isFiveDayRequest(url)) return Response.json(fixtureFor(code));
+      throw new Error(`down: ${url.hostname}`);
+    };
+    const result = await getCachedIntraday({ code, date: '20260907', prevClose: 9.99 });
+    assert.equal(result.data.source, 'tencent-5day');
+    assert.false(result.stale);
+    assert.equal(result.data.preClose, 10.35, "Tencent's own prevClose wins over the caller's");
+    assert.equal(result.data.items.length, 7, 'rows after 15:00 are dropped');
+    assert.equal(chartSecondsToTime(result.data.items.at(-1).time), '15:00');
+    assert.notOk(hosts.some(h => h.includes('eastmoney')), 'Tencent answered first; Eastmoney never asked');
+  });
+
+  QUnit.test('one five-day answer archives the neighbouring complete days', async assert => {
+    const code = 'sh600102';
+    globalThis.fetch = async raw => {
+      const url = new URL(raw);
+      if (isFiveDayRequest(url)) return Response.json(fixtureFor(code));
+      throw new Error(`down: ${url.hostname}`);
+    };
+    await getCachedIntraday({ code, date: '20260907' });
+    for (const dateKey of ['20260902', '20260903', '20260904', '20260908']) {
+      const archived = await readCache(intradayArchiveParts(code, dateKey));
+      assert.true(archived && archived.data.archiveComplete, `${dateKey} archived`);
+    }
+    let requests = 0;
+    globalThis.fetch = async () => { requests++; throw new Error('everything down'); };
+    const later = await getCachedIntraday({ code, date: '20260904' });
+    assert.equal(later.source, 'cache');
+    assert.false(later.stale);
+    assert.equal(later.data.items.length, 7);
+    assert.equal(requests, 0, 'an archived day needs no upstream');
+  });
+
+  QUnit.test('today never archives the session that is still trading', async assert => {
+    const days = parseTencentFiveDayMinute(fixtureFor('sh600103'), { code: 'sh600103' })
+      .map(d => (d.date === '2026-09-08' ? { ...d, date: '2026-09-09' } : d));
+    const written = await archiveIntradayDays('sh600103', days, { now: new Date() });
+    assert.notOk(written.includes('2026-09-09'));
+    assert.deepEqual(written, ['2026-09-02', '2026-09-03', '2026-09-04', '2026-09-07']);
+    assert.deepEqual(await archiveIntradayDays('sh600103', days, { now: new Date() }), [],
+      'complete archives are not rewritten');
+  });
+
+  QUnit.test('archives written under the old prevClose key are still served', async assert => {
+    const code = 'sh600104';
+    let requests = 0;
+    globalThis.fetch = async () => { requests++; throw new Error('down'); };
+    await writeCache(['intraday', code, '20260907-10p0000.json'], {
+      generatedAt: Date.parse('2026-09-08T01:00:00Z'),
+      data: completeDay('2026-09-07')
+    });
+    const result = await getCachedIntraday({ code, date: '20260907', prevClose: 10 });
+    assert.equal(result.source, 'cache');
+    assert.equal(requests, 0);
+    assert.equal(result.data.preClose, 10, "the caller's prevClose fills a snapshot that has none");
+    assert.equal(Number(result.data.items[0].percent.toFixed(2)), 5, 'percent is recomputed from it');
+  });
+
+  QUnit.test('a past day no source has is answered empty and not cached', async assert => {
+    const code = 'sh600105';
+    klineInternal.resetEastmoneyBreaker();
+    globalThis.fetch = async raw => {
+      const url = new URL(raw);
+      if (isFiveDayRequest(url)) return Response.json(fixtureFor(code));
+      if (url.pathname.startsWith('/api/public/')) return Response.json([]);
+      if (url.hostname.includes('eastmoney')) {
+        return Response.json({ data: { code: '600105', market: 1, name: 'fixture',
+          klines: ['2026-09-08 10:00,10,10.1,10.2,9.9,200,20100,0,1,0,0'] } });
+      }
+      throw new Error(`down: ${url.hostname}`);
+    };
+    const result = await getCachedIntraday({ code, date: '20260901' });
+    assert.equal(result.data.items.length, 0);
+    assert.equal(result.data.source, 'none');
+    assert.equal(await readCache(intradayArchiveParts(code, '20260901')), null, 'empty answer not written');
+  });
+});
+
+QUnit.module('intraday close-time archive job', hooks => {
+  hooks.beforeEach(() => archiveJobInternal.reset());
+  hooks.afterEach(() => archiveJobInternal.reset());
+
+  QUnit.test('records only A-share chart views', async assert => {
+    recordChartView('sh600201');
+    recordChartView('600202');
+    recordChartView('hk00700');
+    recordChartView('usAAPL');
+    recordChartView('GL_CL');
+    const codes = await getRecentChartCodes();
+    assert.true(codes.includes('sh600201'));
+    assert.true(codes.includes('sh600202'));
+    assert.notOk(codes.some(c => !/^(sh|sz|bj)\d{6}$/.test(c)));
+  });
+
+  QUnit.test('archives every complete past day for each recent code', async assert => {
+    const calls = [];
+    const fetchDays = async ({ code }) => {
+      calls.push(code);
+      if (code === 'sh600204') throw new Error('Tencent down');
+      return parseTencentFiveDayMinute(fixtureFor(code), { code });
+    };
+    const result = await runIntradayArchive({ codes: ['sh600203', 'sh600204'], now: new Date(), fetchDays });
+    assert.deepEqual(calls.sort(), ['sh600203', 'sh600204']);
+    assert.deepEqual(result.archived.sh600203, ['2026-09-02', '2026-09-03', '2026-09-04', '2026-09-07', '2026-09-08']);
+    assert.deepEqual(result.failed, ['sh600204']);
+    assert.true((await readCache(intradayArchiveParts('sh600203', '20260908'))).data.archiveComplete);
+  });
+
+  QUnit.test('the scheduled run waits for 15:10 Beijing', async assert => {
+    // The test clock is 10:00 Beijing on a trading day.
+    assert.equal(await maybeRunScheduledArchive({ now: new Date(), logger: null }), null);
+  });
+});
+
+QUnit.module('kline sourcing: coverage and force', hooks => {
+  let original;
+  hooks.beforeEach(() => {
+    original = globalThis.fetch;
+    klineInternal.resetEastmoneyBreaker();
+    klineInternal.resetTencentCooldowns();
+  });
+  hooks.afterEach(() => { globalThis.fetch = original; });
+
+  const eastmoneyDaily = (dates) => Response.json({ data: { code: '600301', market: 1, name: 'fixture',
+    klines: dates.map(d => `${d},10,10.1,10.2,9.9,200,20100,0,1,0,0`) } });
+  const legacyDaily = (code, dates) => Response.json({ code: 0, data: { [code]: {
+    day: dates.map(d => [d, '10', '11', '12', '9', '100']) } } });
+
+  QUnit.test('requiredDailyDateFromCalendar asks for the last closed trading day', assert => {
+    const dates = ['2026-09-03', '2026-09-04', '2026-09-07', '2026-09-08', '2026-09-09', '2026-09-10'];
+    assert.equal(requiredDailyDateFromCalendar(dates, new Date('2026-09-09T02:00:00Z')), '2026-09-08');
+    assert.equal(requiredDailyDateFromCalendar(dates, new Date('2026-09-06T02:00:00Z')), '2026-09-04', 'weekend');
+    assert.equal(requiredDailyDateFromCalendar([], new Date()), '', 'no calendar, no check');
+    assert.equal(requiredDailyDateFromCalendar(dates, new Date('2026-12-01T02:00:00Z')), '', 'outside the calendar');
+  });
+
+  QUnit.test('a source missing the required day falls through to the next one', async assert => {
+    const code = 'sh600301';
+    globalThis.fetch = async raw => {
+      const url = new URL(raw);
+      if (url.hostname.includes('eastmoney')) return eastmoneyDaily(['2026-09-03', '2026-09-04']);
+      if (url.searchParams.get('param')) return legacyDaily(code, ['2026-09-04', '2026-09-07', '2026-09-08']);
+      throw new Error(`down: ${url.hostname}`);
+    };
+    const result = await klineInternal.fetchKlineNetwork(code, '1d', undefined, { requiredDate: '2026-09-08' });
+    assert.equal(result.upstreamSource, 'tencent-legacy');
+    assert.deepEqual(result.coverage, {
+      requiredDate: '2026-09-08', lastBarDate: '2026-09-08', gap: false, sources: ['eastmoney', 'tencent-legacy']
+    });
+  });
+
+  QUnit.test('when every source lacks the day the best answer is marked as a gap', async assert => {
+    const code = 'sh600302';
+    globalThis.fetch = async raw => {
+      const url = new URL(raw);
+      if (url.hostname.includes('eastmoney')) return eastmoneyDaily(['2026-09-03', '2026-09-04']);
+      if (url.searchParams.get('param')) return legacyDaily(code, ['2026-09-04', '2026-09-07']);
+      throw new Error(`down: ${url.hostname}`);
+    };
+    const result = await klineInternal.fetchKlineNetwork(code, '1d', undefined, { requiredDate: '2026-09-08' });
+    assert.equal(result.upstreamSource, 'tencent-legacy', 'the newer of the two answers');
+    assert.true(result.coverage.gap);
+    assert.equal(result.coverage.lastBarDate, '2026-09-07');
+  });
+
+  QUnit.test('force refetches a fresh cache entry older than the minimum age', async assert => {
+    const code = 'sh600303';
+    let requests = 0;
+    globalThis.fetch = async raw => {
+      const url = new URL(raw);
+      requests++;
+      if (url.hostname.includes('eastmoney')) return eastmoneyDaily(['2026-09-07', '2026-09-08']);
+      throw new Error(`down: ${url.hostname}`);
+    };
+    await writeCache(['kline', code, '1d.json'], { generatedAt: Date.now() - 120_000,
+      data: { items: [{ time: '2026-09-04', open: 1, close: 1, high: 1, low: 1 }] } });
+    const cached = await getCachedKline({ code, period: '1d' });
+    assert.equal(cached.source, 'cache');
+    assert.equal(requests, 0);
+    const forced = await getCachedKline({ code, period: '1d', force: true });
+    assert.equal(forced.source, 'network');
+    assert.equal(forced.data.items.at(-1).time, '2026-09-08');
+    const again = await getCachedKline({ code, period: '1d', force: true });
+    assert.equal(again.source, 'cache', 'a second forced reload within 30 s reuses the answer');
+  });
+
+  QUnit.test('okEnvelope passes the upstream error of a stale answer through', assert => {
+    const envelope = okEnvelope({ source: 'stale', stale: true, generatedAt: 1, ttlMs: 1, data: {}, upstreamError: 'HTTP 502' });
+    assert.equal(envelope.upstreamError, 'HTTP 502');
+    assert.notOk('upstreamError' in okEnvelope({ source: 'cache', generatedAt: 1, ttlMs: 1, data: {} }));
+  });
+});

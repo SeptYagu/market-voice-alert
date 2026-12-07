@@ -114,8 +114,8 @@ export function jsonResponse(res, status, body) {
   }
 }
 
-export function okEnvelope({ source, stale = false, generatedAt, ttlMs, data }) {
-  return {
+export function okEnvelope({ source, stale = false, generatedAt, ttlMs, data, upstreamError }) {
+  const envelope = {
     ok: true,
     source,
     stale,
@@ -123,6 +123,9 @@ export function okEnvelope({ source, stale = false, generatedAt, ttlMs, data }) 
     ttlMs,
     data
   };
+  // A stale answer says why it is stale, so the client can tell the user.
+  if (upstreamError) envelope.upstreamError = String(upstreamError);
+  return envelope;
 }
 
 export function errorEnvelope(message, extra = {}) {
