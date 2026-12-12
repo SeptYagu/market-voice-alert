@@ -791,6 +791,26 @@ QUnit.module('limitUpView.renderLimitUpPage (date buttons)', (hooks) => {
     t.equal(captured, '2026-06-05', `expected 2026-06-05, got ${captured}`);
   });
 
+  QUnit.test('retained toolbar uses new dates and callbacks without resetting a pending edit', (t) => {
+    const state = buildState({ selectedDate: '2026-06-04', previousTradingDate: '2026-06-03' });
+    renderLimitUpPage(root, state, { onDateChange: () => t.step('old callback') });
+    const input = root.querySelector('#lu-date');
+    const prev = root.querySelector('#lu-date-prev');
+    const footer = root.querySelector('#lu-status');
+    const nextState = { ...state, previousTradingDate: '2026-06-02', loading: true };
+    const cb = { onDateChange: value => t.step(value) };
+    input.value = '';
+    renderLimitUpPage(root, nextState, cb);
+    t.strictEqual(root.querySelector('#lu-date'), input);
+    t.strictEqual(root.querySelector('#lu-status'), footer);
+    t.ok(footer.textContent.includes('加载中'));
+    t.equal(input.value, '', 'background refresh does not erase the edit');
+    prev.click();
+    t.verifySteps(['2026-06-02']);
+    renderLimitUpPage(root, state, cb);
+    t.equal(input.value, '2026-06-04', 'an explicit date change may resolve back to the same displayed date');
+  });
+
   QUnit.test('"今天" button calls onDateChange with latestTradingDate', (t) => {
     let captured = '__unset__';
     const cb = buildCallbacks();

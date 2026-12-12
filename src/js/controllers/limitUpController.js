@@ -6,8 +6,8 @@ import {
   fetchLimitUpMetadataBatch,
   clearLimitUpMetadataCache
 } from '../limitUpApi.js';
-import { buildLimitUpGroups, formatLimitUpCounts, mergeLiveTicks, sortLimitUpGroupItems } from '../limitUp.js';
-import { renderLimitUpPage, getLimitUpViewGroups, patchLimitUpRows } from '../limitUpView.js';
+import { buildLimitUpGroups, mergeLiveTicks, sortLimitUpGroupItems } from '../limitUp.js';
+import { renderLimitUpPage, getLimitUpViewGroups, patchLimitUpRows, patchLimitUpStatus } from '../limitUpView.js';
 export { limitUpRowsMatchDom } from '../limitUpView.js';
 import {
   fetchTradeCalendar,
@@ -15,7 +15,6 @@ import {
   resolveLatestTradingDate
 } from '../tradeCalendar.js';
 import { getBeijingDate } from '../time.js';
-import { formatCacheAge } from '../format.js';
 import { fetchQuotes } from '../api.js';
 import {
   createChartState
@@ -102,23 +101,7 @@ export function createLimitUpController(appContext) {
   }
 
   function updateLimitUpStatusBar() {
-    if (!limitUpRootEl) return;
-    const statusEl = limitUpRootEl.querySelector('#lu-status');
-    if (!statusEl) return;
-    const lu = getLimitUpState();
-    const parts = [];
-    parts.push(formatLimitUpCounts(lu.groups));
-    if (lu.loading) parts.push('加载中...');
-    if (lu.error) parts.push(`错误: ${lu.error}`);
-    const cacheAge = formatCacheAge(lu.generatedAt, lu.stale);
-    if (cacheAge) parts.push(cacheAge);
-    if (lu.consecutiveEmptyFetches > 0 && lu.lastNonEmptyAt) {
-      const ts = lu.lastNonEmptyAt.toLocaleTimeString();
-      parts.push(`缓存自 ${ts} · 已空 ${lu.consecutiveEmptyFetches} 次`);
-    } else if (lu.lastUpdate) {
-      parts.push(`更新于 ${lu.lastUpdate.toLocaleTimeString()}`);
-    }
-    statusEl.textContent = parts.join(' · ');
+    if (limitUpRootEl) patchLimitUpStatus(limitUpRootEl.querySelector('#lu-status'), getLimitUpState());
   }
 
   function patchLimitUpQuoteCells() {

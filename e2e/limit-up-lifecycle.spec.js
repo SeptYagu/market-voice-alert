@@ -1,5 +1,40 @@
 import { test, expect } from '@playwright/test';
 import { setupApiMocks, clearLocalStorage, stubWebSpeech, stubNotification, serverKlineEnvelope } from './helpers.js';
+import { LIMIT_UP_BODY, LIMIT_UP_BROKEN_BODY } from './fixtures/limits-up.js';
+import { parseAktoolsLimitUpList } from '../src/js/aktoolsApi.js';
+
+test('pool refresh preserves the focused date field when a stock moves to the broken group', async ({ page }) => {
+  await clearLocalStorage(page); await stubWebSpeech(page); await stubNotification(page); await setupApiMocks(page);
+  const sealed = parseAktoolsLimitUpList(LIMIT_UP_BODY, 'limitUp');
+  const broken = parseAktoolsLimitUpList(LIMIT_UP_BROKEN_BODY, 'broken');
+  const code = 'sh600519';
+  let changed = false;
+  await page.route('**/api/cache/limit-up?**', route => route.fulfill({ json: {
+    ok: true,
+    data: changed ? {
+      limitUpItems: sealed.filter(item => item.code !== code),
+      brokenItems: [...broken, { ...sealed.find(item => item.code === code), status: 'broken', changePercent: 5 }]
+    } : { limitUpItems: sealed, brokenItems: broken }
+  } }));
+  await page.goto('http://127.0.0.1:5173/#/limit-up');
+  const row = page.locator(`tr[data-code="${code}"]`);
+  await expect(row).toBeVisible();
+  await expect(page.locator(`[data-group="broken"] tr[data-code="${code}"]`)).toHaveCount(0);
+  const date = page.locator('#lu-date');
+  await date.focus();
+  const original = await date.elementHandle();
+  const hint = await page.locator('.lu-hint').textContent();
+  changed = true;
+  await page.evaluate(async () => {
+    const app = await import('/src/js/app.js');
+    app.limitUpCtrl.stopTimer();
+    await app.limitUpCtrl.fetch();
+  });
+  await expect(page.locator(`[data-group="broken"] tr[data-code="${code}"]`)).toBeVisible();
+  await expect(date).toBeFocused();
+  expect(await original.evaluate(node => node === document.querySelector('#lu-date'))).toBe(true);
+  await expect(page.locator('.lu-hint')).not.toHaveText(hint);
+});
 
 test('expanded limit-up chart survives broken/resealed moves and force reload bypasses cache', async ({ page }) => {
   await clearLocalStorage(page); await stubWebSpeech(page); await stubNotification(page); await setupApiMocks(page);

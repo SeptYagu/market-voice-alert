@@ -4,6 +4,7 @@ import {
   formatAmount,
   formatPercent,
   LIMIT_UP_REFRESH_OPTIONS,
+  formatCacheAge,
   intradaySourceLabel
 } from './format.js';
 import { PERIODS, PERIOD_LABELS } from './kline.js';
@@ -83,15 +84,9 @@ function el(tag, attrs, ...children) {
   return node;
 }
 
-function buildRefreshSelect(state, onChange) {
-  const sel = el('select', { id: 'limit-up-refresh' });
-  sel.addEventListener('change', (e) => onChange(Number(e.target.value)));
-  for (const opt of LIMIT_UP_REFRESH_OPTIONS) {
-    const o = el('option', { value: String(opt.value) }, opt.label);
-    if (opt.value === state.refreshInterval) o.selected = true;
-    sel.appendChild(o);
-  }
-  return sel;
+function buildRefreshSelect(onChange) {
+  return el('select', { id: 'limit-up-refresh', on: { change: e => onChange(Number(e.target.value)) } },
+    ...LIMIT_UP_REFRESH_OPTIONS.map(opt => el('option', { value: opt.value }, opt.label)));
 }
 
 function buildSortHeader(label, sortKey, group, ctx, cls = '') {
@@ -345,200 +340,104 @@ function buildGroup(g, ctx, emptyRows = false) {
   return section;
 }
 
-function buildStatusLine(state) {
-  const parts = [];
-  parts.push(formatLimitUpCounts(state.groups));
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+export function patchLimitUpStatus(status, state) {
+  if (!status) return;
+  const parts = [formatLimitUpCounts(state.groups)];
   if (state.loading) parts.push('加载中...');
   if (state.error) parts.push(`错误: ${state.error}`);
+  const cacheAge = formatCacheAge(state.generatedAt, state.stale);
+  if (cacheAge) parts.push(cacheAge);
   if (state.consecutiveEmptyFetches > 0 && state.lastNonEmptyAt) {
     const ts = state.lastNonEmptyAt.toLocaleTimeString();
     parts.push(`缓存自 ${ts} · 已空 ${state.consecutiveEmptyFetches} 次`);
   } else if (state.lastUpdate) {
     parts.push(`更新于 ${state.lastUpdate.toLocaleTimeString()}`);
   }
-  return el('footer', { class: 'status-bar', id: 'lu-status' }, parts.join(' · '));
+  setText(status, parts.join(' · '));
 }
 
 function formatOpenPrice(value) {
   return Number(value) > 0 ? formatNumber(value) : '-';
 }
 
-function buildSelectControls(state, cb) {
-  const hasSel = state.selectedCodes && state.selectedCodes.size > 0;
-  const counter = el('span', {
-    class: 'lu-selected-count',
-    id: 'lu-selected-count'
-  }, `${state.selectedCodes ? state.selectedCodes.size : 0} 已选`);
-
-  const addBtn = el(
-    'button',
-    {
-      id: 'lu-add-selected',
-      disabled: !hasSel,
-      on: {
-        click: () => {
-          if (typeof cb.addSelectedAndNavigate === 'function') {
-            cb.addSelectedAndNavigate([...(state.selectedCodes || [])]);
-          }
-        }
-      }
-    },
-    '➕ 添加选中'
-  );
-
-  const selectAll = el(
-    'a',
-    {
-      href: '#',
-      class: 'lu-select-link',
-      id: 'lu-select-all',
-      on: {
-        click: (e) => {
-          e.preventDefault();
-          if (typeof cb.selectAll === 'function') cb.selectAll();
-        }
-      }
-    },
-    '全选'
-  );
-
-  const selectNone = el(
-    'a',
-    {
-      href: '#',
-      class: 'lu-select-link',
-      id: 'lu-select-none',
-      on: {
-        click: (e) => {
-          e.preventDefault();
-          if (typeof cb.selectNone === 'function') cb.selectNone();
-        }
-      }
-    },
-    '取消全选'
-  );
-
-  return el(
-    'div',
-    { class: 'lu-select-wrap' },
-    selectAll,
-    el('span', { class: 'lu-sep' }, '/'),
-    selectNone,
-    counter,
-    addBtn
-  );
-}
-
-function buildToolbar(state, cb) {
-  return el(
-    'section',
-    { class: 'toolbar lu-toolbar' },
-    el(
-      'div',
-      { class: 'lu-toolbar-row' },
-      el(
-        'label',
-        { class: 'lu-inline' },
-        el('span', { class: 'lu-inline-label' }, '日期:'),
-        buildDateInput(state, (newDate) => {
-          if (typeof cb.onDateChange === 'function') cb.onDateChange(newDate);
-        })
-      ),
-      el(
-        'label',
-        { class: 'lu-inline' },
-        el('span', { class: 'lu-inline-label' }, '刷新:'),
-        buildRefreshSelect(state, (ms) => {
-          if (typeof cb.onRefreshChange === 'function') cb.onRefreshChange(ms);
-        })
-      ),
-      buildSelectControls(state, cb),
-      el(
-        'button',
-        {
-          on: {
-            click: () => { if (typeof cb.fetchList === 'function') cb.fetchList(); }
-          }
-        },
-        '⟳ 立即刷新'
-      ),
-      el(
-        'button',
-          {
-            id: 'lu-auto-refresh-toggle',
-          class: isAutoRefreshEnabled(state) ? 'btn-ctl-active' : '',
-          title: autoRefreshButtonTitle(state),
-          on: {
-            click: () => {
-              if (typeof cb.toggleAutoRefresh === 'function') cb.toggleAutoRefresh(!isAutoRefreshEnabled(state));
-            }
-          }
-        },
-        autoRefreshButtonText(state)
-      ),
-      el('span', { class: 'lu-hint' }, `${formatLimitUpCounts(state.groups)}${state.selectedDate ? `（${state.selectedDate}）` : ''}`)
-    )
-  );
-}
-
-function buildDateInput(state, onChange) {
-  const todayStr = state.latestTradingDate || getBeijingDate();
-  const current = state.selectedDate || todayStr;
-  const input = el('input', {
-    type: 'date',
-    id: 'lu-date',
-    class: 'lu-date-input',
-    value: current,
-    max: todayStr,
-    title: '非交易日会自动跳到最近一个交易日',
-    on: {
-      change: (e) => {
-        const v = e && e.target ? e.target.value : '';
-        if (typeof onChange === 'function') onChange(v || null);
-      }
-    }
+function buildToolbar(ctx) {
+  const call = (key, ...args) => {
+    if (typeof ctx.cb[key] === 'function') ctx.cb[key](...args);
+  };
+  let renderedDate, latestDate, previousDate, nextDate, autoEnabled;
+  const changeDate = value => {
+    if (typeof ctx.cb.onDateChange !== 'function') return;
+    renderedDate = undefined; // The controller can resolve an explicit edit to the same trading day.
+    call('onDateChange', value);
+  };
+  const date = el('input', {
+    type: 'date', id: 'lu-date', class: 'lu-date-input', title: '非交易日会自动跳到最近一个交易日',
+    on: { change: e => changeDate(e.target.value || null) }
   });
-  const prevDate = state.previousTradingDate || null;
-  const nextDate = state.nextTradingDate || null;
-  const nextDisabled = !nextDate || current >= todayStr;
-  return el('div', { class: 'lu-date-wrap' },
-    el('button', {
-      class: 'lu-date-shift',
-      id: 'lu-date-prev',
-      title: '前一个交易日',
-      disabled: !prevDate,
-      on: {
-        click: () => {
-          const shifted = prevDate || shiftDateString(current, -1);
-          if (typeof onChange === 'function') onChange(shifted);
-        }
-      }
-    }, '‹ 前一天'),
-    input,
-    el('button', {
-      class: 'lu-date-shift',
-      id: 'lu-date-next',
-      title: '后一个交易日',
-      disabled: nextDisabled,
-      on: {
-        click: () => {
-          if (nextDisabled) return;
-          const shifted = nextDate || shiftDateString(current, 1);
-          if (typeof onChange === 'function') onChange(shifted);
-        }
-      }
-    }, '后一天 ›'),
-    el('button', {
-      class: 'lu-date-today',
-      id: 'lu-date-today',
-      title: '回到今天',
-      on: {
-        click: () => {
-          if (typeof onChange === 'function') onChange(todayStr);
-        }
-      }
-    }, '今天')
-  );
+  const prev = el('button', {
+    class: 'lu-date-shift', id: 'lu-date-prev', title: '前一个交易日',
+    on: { click: () => { if (previousDate) changeDate(previousDate); } }
+  }, '‹ 前一天');
+  const next = el('button', {
+    class: 'lu-date-shift', id: 'lu-date-next', title: '后一个交易日',
+    on: { click: () => { if (!next.disabled) changeDate(nextDate); } }
+  }, '后一天 ›');
+  const today = el('button', {
+    class: 'lu-date-today', id: 'lu-date-today', title: '回到今天',
+    on: { click: () => changeDate(latestDate) }
+  }, '今天');
+  const refresh = buildRefreshSelect(ms => call('onRefreshChange', ms));
+  const counter = el('span', { class: 'lu-selected-count', id: 'lu-selected-count' });
+  const add = el('button', {
+    id: 'lu-add-selected', on: { click: () => call('addSelectedAndNavigate', [...ctx.selectedCodes]) }
+  }, '➕ 添加选中');
+  const selectLink = (id, label, handler) => el('a', {
+    href: '#', class: 'lu-select-link', id,
+    on: { click: e => { e.preventDefault(); call(handler); } }
+  }, label);
+  const toggle = el('button', {
+    id: 'lu-auto-refresh-toggle', on: { click: () => call('toggleAutoRefresh', !autoEnabled) }
+  });
+  const hint = el('span', { class: 'lu-hint' });
+  const node = el('section', { class: 'toolbar lu-toolbar' },
+    el('div', { class: 'lu-toolbar-row' },
+      el('label', { class: 'lu-inline' }, el('span', { class: 'lu-inline-label' }, '日期:'),
+        el('div', { class: 'lu-date-wrap' }, prev, date, next, today)),
+      el('label', { class: 'lu-inline' }, el('span', { class: 'lu-inline-label' }, '刷新:'), refresh),
+      el('div', { class: 'lu-select-wrap' },
+        selectLink('lu-select-all', '全选', 'selectAll'), el('span', { class: 'lu-sep' }, '/'),
+        selectLink('lu-select-none', '取消全选', 'selectNone'), counter, add),
+      el('button', { on: { click: () => call('fetchList') } }, '⟳ 立即刷新'), toggle, hint));
+
+  function update(state) {
+    latestDate = state.latestTradingDate || getBeijingDate();
+    previousDate = state.previousTradingDate || null;
+    nextDate = state.nextTradingDate || null;
+    const selected = state.selectedDate || latestDate;
+    if (date.max !== latestDate) date.max = latestDate;
+    // Unrelated quote/group refreshes must not overwrite a native date edit.
+    if (selected !== renderedDate) {
+      date.value = selected;
+      renderedDate = selected;
+    }
+    prev.disabled = !previousDate;
+    next.disabled = !nextDate || selected >= latestDate;
+    const option = LIMIT_UP_REFRESH_OPTIONS.find(opt => opt.value === state.refreshInterval) || LIMIT_UP_REFRESH_OPTIONS[0];
+    if (refresh.value !== String(option.value)) refresh.value = String(option.value);
+    const count = ctx.selectedCodes.size;
+    add.disabled = !count;
+    setText(counter, `${count} 已选`);
+    autoEnabled = isAutoRefreshEnabled(state);
+    toggle.classList.toggle('btn-ctl-active', autoEnabled);
+    toggle.title = autoRefreshButtonTitle(state);
+    setText(toggle, autoRefreshButtonText(state));
+    setText(hint, `${formatLimitUpCounts(state.groups)}${state.selectedDate ? `（${state.selectedDate}）` : ''}`);
+  }
+  return { node, update };
 }
 
 // 表头 + 图表行 colspan 必须同步
@@ -671,6 +570,7 @@ export function patchLimitUpRows(root, state) {
   ctx.selectedCodes = lu.selectedCodes || ctx.selectedCodes || new Set();
   ctx.expandedCodes = lu.expandedCodes || ctx.expandedCodes || new Set();
   ctx.pinnedCodes = lu.pinnedCodes || ctx.pinnedCodes || new Set();
+  index?.toolbar.update(lu);
 
   const itemMap = new Map((lu.items || []).map((it) => [it.code, it]));
   const rows = groupsSection.querySelectorAll('tr[data-code]');
@@ -765,15 +665,17 @@ export function renderLimitUpPage(root, state, callbacks) {
 
   let index = pageIndexes.get(root);
   if (!index || index.wrap.parentNode !== root) {
-    root.replaceChildren(buildHeader(), buildToolbar(s, cb));
+    const ctx = viewContext(s, cb);
+    const toolbar = buildToolbar(ctx);
     const wrap = el('section', { class: 'lu-groups', id: 'lu-groups' });
-    root.append(wrap, buildStatusLine(s));
-    index = { wrap, ctx: viewContext(s, cb), rows: new Map(), charts: new Map(), groups: new Map() };
+    const status = el('footer', { class: 'status-bar', id: 'lu-status' });
+    root.replaceChildren(buildHeader(), toolbar.node, wrap, status);
+    index = { wrap, toolbar, status, ctx, rows: new Map(), charts: new Map(), groups: new Map() };
     pageIndexes.set(root, index);
   } else {
     Object.assign(index.ctx, viewContext(s, cb));
-    root.children[1].replaceWith(buildToolbar(s, cb));
-    root.querySelector('#lu-status').replaceWith(buildStatusLine(s));
   }
+  index.toolbar.update(s);
+  patchLimitUpStatus(index.status, s);
   reconcileGroups(index, s);
 }
