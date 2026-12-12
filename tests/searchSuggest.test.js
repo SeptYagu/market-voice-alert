@@ -3,6 +3,7 @@ import { resolve } from 'node:path';
 import {
   detectQueryMode,
   createStockSearchIndex,
+  createStockSearcher,
   searchStocks,
   validateSpotSnapshot,
   beijingDateKey,
@@ -177,6 +178,43 @@ QUnit.module('添加栏智能联想与建议测试 (S01–S17 矩阵)', (hooks) 
     t.equal(smallIndex.items.length, 3, '静态字典本身不被改写');
   });
 
+  QUnit.test('搜索会话复用同一份名单，但逐次检查 TTL、跨日、新快照和字典切换', (t) => {
+    const now = Date.parse('2026-09-08T15:59:00Z');
+    const smallIndex = createStockSearchIndex({ items: [{ c: 'sh600519', n: '旧名', i: 'jm' }] }, {}, {});
+    let reads = 0;
+    const spotSnapshot = {
+      ok: true, generatedAt: now, ttlMs: 30000,
+      data: { universeComplete: true, items: [
+        { code: 'sh600519', get name() { reads += 1; return '新名称'; } },
+        { code: 'sh600521', name: '*ST新股' }
+      ] }
+    };
+    const search = createStockSearcher();
+    const options = { index: smallIndex, spotSnapshot, now };
+    const initial = search('旧名', options);
+    t.equal(initial.items[0]?.name, '新名称');
+    t.equal(initial.items[0]?.matchedFormerName, '曾用名: 旧名');
+    const initialReads = reads;
+    t.true(initialReads > 0);
+    t.equal(search('*st', options).items[0]?.status, '*ST');
+    t.true(search('新名称', { ...options, watchList: ['sh600519'] }).items[0]?.alreadyAdded);
+    const expired = search('新股', { ...options, now: now + 30001 });
+    t.equal(expired.items[0]?.code, 'sh600521');
+    t.equal(expired.items[0]?.status, null);
+    t.false(expired.snapshotValid);
+    t.equal(search('新股', { ...options, now: now + 60000 }).total, 0);
+    t.equal(search('新股', { ...options, spotSnapshot: { ...spotSnapshot, stale: true } }).total, 0);
+    t.equal(reads, initialReads, 'same snapshot rows are not decoded again');
+
+    const nextSnapshot = { ...spotSnapshot, data: { universeComplete: true, items: [
+      { code: 'sh600519', name: '更新名称' }
+    ] } };
+    t.equal(search('新股', { ...options, spotSnapshot: nextSnapshot }).total, 0);
+    t.equal(search('旧名', { ...options, spotSnapshot: nextSnapshot }).items[0]?.name, '更新名称');
+    const nextIndex = createStockSearchIndex({ items: [{ c: 'sh600519', n: '另一旧名' }] }, {}, {});
+    t.equal(search('另一旧名', { ...options, index: nextIndex, spotSnapshot: nextSnapshot }).items[0]?.name, '更新名称');
+  });
+
   QUnit.test('B1 & C6: parseStatusFlag 与 parseBaseName 仅匹配后接中文的 N/C 状态前缀，不过度匹配英文名称', (t) => {
     // 真实状态名
     t.equal(parseStatusFlag('N新锐'), 'N');
@@ -323,19 +361,27 @@ QUnit.module('添加栏智能联想与建议测试 (S01–S17 矩阵)', (hooks) 
     const sizeKiB = Buffer.byteLength(raw, 'utf8') / 1024;
     t.true(sizeKiB <= 500, `Dictionary size ${sizeKiB.toFixed(2)} KiB must be <= 500 KiB`);
 
-    // 运行 200 次不同查询测试耗时
     const testQueries = ['gzmt', '60051', 'shiyou', 'xrgf', 'rb', '平安银行', '西发', 'c', '00000', '002639'];
-    const latencies = [];
-
-    for (let i = 0; i < 200; i++) {
-      const q = testQueries[i % testQueries.length];
-      const start = performance.now();
-      searchStocks(q, { index });
-      latencies.push(performance.now() - start);
+    const now = Date.parse('2026-09-08T02:00:00Z');
+    const spotSnapshot = {
+      ok: true, generatedAt: now, ttlMs: 30000,
+      data: { universeComplete: true, items: index.items.filter(item => item.type === 'stock')
+        .map(({ code, name }) => ({ code, name })) }
+    };
+    for (const [label, quote] of [['static', null], ['with spot', spotSnapshot]]) {
+      const search = createStockSearcher();
+      const options = { index, spotSnapshot: quote, now };
+      t.equal(search('600519', options).snapshotValid, !!quote, `${label} uses the intended input`);
+      const latencies = [];
+      for (let i = 0; i < 200; i++) {
+        const q = testQueries[i % testQueries.length];
+        const start = performance.now();
+        search(q, options);
+        latencies.push(performance.now() - start);
+      }
+      latencies.sort((a, b) => a - b);
+      const p95 = latencies[Math.floor(latencies.length * 0.95)];
+      t.true(p95 <= 16, `${label} p95 latency ${p95.toFixed(2)} ms must be <= 16 ms`);
     }
-
-    latencies.sort((a, b) => a - b);
-    const p95 = latencies[Math.floor(latencies.length * 0.95)];
-    t.true(p95 <= 16, `p95 latency ${p95.toFixed(2)} ms must be <= 16 ms`);
   });
 });

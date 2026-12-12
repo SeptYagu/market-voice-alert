@@ -156,13 +156,12 @@ export function detectQueryMode(raw) {
   return 'single';
 }
 
+const beijingDateFormat = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+
 export function beijingDateKey(now = new Date()) {
-  const parts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Shanghai',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).formatToParts(now);
+  const parts = beijingDateFormat.formatToParts(now);
   const pick = (type) => parts.find((part) => part.type === type)?.value || '';
   const year = pick('year');
   const month = pick('month');
@@ -224,6 +223,26 @@ export function parseStatusFlag(name) {
   return m ? m[1].toUpperCase() : null;
 }
 
+const MATCH_KEYS = new WeakMap();
+const compact = value => value.replace(/\s+/g, '').toLowerCase();
+
+function compileMatchKeys(item) {
+  return {
+    cleanName: compact(item.name),
+    cleanBase: compact(item.baseName),
+    aliases: item.aliases.map(alias => ({
+      name: alias.name,
+      cleanName: compact(alias.name),
+      initials: alias.initials.toLowerCase(),
+      pinyin: alias.pinyin.toLowerCase()
+    }))
+  };
+}
+
+function indexMatchKeys(item) {
+  MATCH_KEYS.set(item, compileMatchKeys(item));
+  return item;
+}
 
 /**
  * 从字典与期货目录构建内存搜索条目集合
@@ -352,6 +371,8 @@ export function createStockSearchIndex(dictionaryData, futuresMap = PRODUCT_MAP,
     });
   }
 
+  // Search entries are read-only; live renames create replacement entries.
+  list.forEach(indexMatchKeys);
   return {
     items: list,
     meta: {
@@ -412,17 +433,23 @@ export function resetDictionaryCache() {
  * 8. 曾用名首字母完全、首字母前缀、中文子串、全拼完全、全拼子串
  * 9. 仅状态匹配
  */
-export function evaluateItemMatch(item, query, { activeStatus = null, normCode = undefined } = {}) {
-  if (!query) return null;
-  const q = query;
-  const isPureStatus = ['st', '*st', 'xd', 'xr', 'dr', 'n', 'c'].includes(q);
+function prepareMatchQuery(q, normCode = normalizeCode(q)?.toLowerCase()) {
+  return {
+    q, normCode, cleanQ: compact(q), unprefixedQ: q.replace(/^(sh|sz|bj)/, ''),
+    isPureStatus: ['st', '*st', 'xd', 'xr', 'dr', 'n', 'c'].includes(q)
+  };
+}
 
+export function evaluateItemMatch(item, query, { activeStatus = null, normCode = undefined } = {}) {
+  return query ? matchPreparedItem(item, prepareMatchQuery(query, normCode), activeStatus) : null;
+}
+
+function matchPreparedItem(item, { q, normCode, cleanQ, unprefixedQ, isPureStatus }, activeStatus) {
   // 1. 完整规范代码或完整期货合约
   if (
     item.code === q ||
     item.numCode === q ||
-    item.displayCode.toLowerCase() === q ||
-    (item.type === 'future' && item.displayCode.toLowerCase() === q)
+    item.displayCode.toLowerCase() === q
   ) {
     return {
       priority: 1,
@@ -431,8 +458,7 @@ export function evaluateItemMatch(item, query, { activeStatus = null, normCode =
       matchedReason: null
     };
   }
-  const normInput = normCode !== undefined ? normCode : normalizeCode(q)?.toLowerCase();
-  if (normInput && (normInput === item.code || normInput === item.displayCode.toLowerCase())) {
+  if (normCode && (normCode === item.code || normCode === item.displayCode.toLowerCase())) {
     return {
       priority: 1,
       matchIndex: 0,
@@ -463,9 +489,7 @@ export function evaluateItemMatch(item, query, { activeStatus = null, normCode =
   }
 
   // 2. 当前展示名或基础简称完全匹配
-  const cleanName = item.name.replace(/\s+/g, '').toLowerCase();
-  const cleanBase = item.baseName.replace(/\s+/g, '').toLowerCase();
-  const cleanQ = q.replace(/\s+/g, '').toLowerCase();
+  const { cleanName, cleanBase, aliases } = MATCH_KEYS.get(item) || compileMatchKeys(item);
 
   if (cleanName === cleanQ || cleanBase === cleanQ) {
     return {
@@ -477,21 +501,20 @@ export function evaluateItemMatch(item, query, { activeStatus = null, normCode =
   }
 
   // 3. 曾用名中文完全匹配
-  for (const alias of item.aliases) {
-    const aClean = alias.name.replace(/\s+/g, '').toLowerCase();
+  for (const { name, cleanName: aClean } of aliases) {
     if (aClean === cleanQ) {
       return {
         priority: 3,
         matchIndex: 0,
         matchKeyLength: aClean.length,
-        matchedReason: `曾用名: ${alias.name}`
+        matchedReason: `曾用名: ${name}`
       };
     }
   }
 
   // 4. 代码前缀 (含期货产品代码)
   if (item.code.toLowerCase().startsWith(q)) {
-    const numMatchIdx = item.numCode.toLowerCase().indexOf(q.replace(/^(sh|sz|bj)/, ''));
+    const numMatchIdx = item.numCode.toLowerCase().indexOf(unprefixedQ);
     return {
       priority: 4,
       matchIndex: numMatchIdx >= 0 ? numMatchIdx : 0,
@@ -570,10 +593,7 @@ export function evaluateItemMatch(item, query, { activeStatus = null, normCode =
 
   // 8. 曾用名匹配 (首字母完全、首字母前缀、中文子串、全拼完全、全拼子串)
   let bestAliasMatch = null;
-  for (const alias of item.aliases) {
-    const aClean = alias.name.replace(/\s+/g, '').toLowerCase();
-    const aInitials = alias.initials.toLowerCase();
-    const aPinyin = alias.pinyin.toLowerCase();
+  for (const { name, cleanName: aClean, initials: aInitials, pinyin: aPinyin } of aliases) {
 
     let subPriority = null;
     let matchIdx = 0;
@@ -607,7 +627,7 @@ export function evaluateItemMatch(item, query, { activeStatus = null, normCode =
           priority: subPriority,
           matchIndex: matchIdx,
           matchKeyLength: aClean.length,
-          matchedReason: `曾用名: ${alias.name}`
+          matchedReason: `曾用名: ${name}`
         };
       }
     }
@@ -664,10 +684,67 @@ export function evaluateItemMatch(item, query, { activeStatus = null, normCode =
   return null;
 }
 
+function projectSpotItems(baseItems, spotItems, universeComplete) {
+  const activeStatusMap = new Map();
+  const liveNames = new Map();
+  for (const it of spotItems) {
+    if (!it?.code) continue;
+    const code = String(it.code).toLowerCase();
+    const flag = parseStatusFlag(it.name);
+    if (flag) activeStatusMap.set(code, flag);
+    if (universeComplete && /^(sh|sz|bj)\d{6}$/.test(code)) {
+      const name = typeof it.name === 'string' ? it.name.trim() : '';
+      if (name) liveNames.set(code, { name, flag });
+    }
+  }
+  if (!universeComplete) return { items: baseItems, activeStatusMap };
+
+  const knownCodes = new Set(baseItems.map(item => item.code));
+  const items = baseItems.map(item => {
+    const live = liveNames.get(item.code);
+    // XD/N/C 等临时简称可能截断，不用于覆盖字典名。
+    if (item.type !== 'stock' || !live || live.flag || live.name === item.name) return item;
+    const { name } = live;
+    if (name === item.baseName) return indexMatchKeys({ ...item, name });
+    return indexMatchKeys({
+      ...item, name, baseName: name, initials: '', pinyin: '', baseInitials: '', basePinyin: '',
+      aliases: [...item.aliases, { name: item.name, type: 'former', initials: item.initials, pinyin: item.pinyin }]
+    });
+  });
+  for (const [code, { name }] of liveNames) {
+    if (knownCodes.has(code)) continue;
+    const baseName = name.replace(/^(\*ST|ST|XD|XR|DR|N|C)(?=\s*[^\x20-\x7e])/i, '').trim() || name;
+    items.push(indexMatchKeys({
+      code, displayCode: code.toUpperCase(), numCode: code.slice(2), name, baseName,
+      initials: '', pinyin: '', baseInitials: '', basePinyin: '',
+      board: code.startsWith('bj') ? '北交所' : (code.startsWith('sh') ? '沪市' : '深市'),
+      type: 'stock', aliases: []
+    }));
+  }
+  return { items, activeStatusMap };
+}
+
+const EMPTY_ITEMS = Object.freeze([]);
+
 /**
- * 智能联想搜索入口
+ * One UI controller's search session. Dictionary and snapshot rows are replaced,
+ * not mutated. Cache only the projection; time validity is checked on every input.
  */
-export function searchStocks(rawQuery, options = {}) {
+export function createStockSearcher() {
+  let last;
+  return (query, options) => searchWithProjection(query, options, (base, rows, complete) => {
+    if (!last || last.base !== base || last.rows !== rows || last.complete !== complete) {
+      last = { base, rows, complete, projection: projectSpotItems(base, rows, complete) };
+    }
+    return last.projection;
+  });
+}
+
+export function searchStocks(rawQuery, options) {
+  return searchWithProjection(rawQuery, options, projectSpotItems);
+}
+
+function searchWithProjection(rawQuery, options = {}, getProjection) {
   const {
     index,
     watchList = [],
@@ -688,82 +765,23 @@ export function searchStocks(rawQuery, options = {}) {
   }
 
   const query = normalizeQuery(rawQuery);
-  const normInput = normalizeCode(query);
-  const normCode = normInput ? normInput.toLowerCase() : null;
-  let items = index?.items || [];
+  const matchQuery = prepareMatchQuery(query);
+  let items = index?.items || EMPTY_ITEMS;
   const currentWatchSet = new Set((watchList || []).map((c) => String(c).toLowerCase()));
 
-  // 状态快照时效校验
+  // 报价状态须遵守 TTL；当日完整股票名单可用于名称检索直到当天结束。
   let snapshotValid = false;
   let statusReason = null;
-  const activeStatusMap = new Map();
-
+  let activeStatusMap = null;
   if (spotSnapshot) {
     const val = validateSpotSnapshot(spotSnapshot, now);
-    if (val.valid) {
-      snapshotValid = true;
-      for (const it of val.items) {
-        if (!it || !it.code) continue;
-        const code = String(it.code).toLowerCase();
-        const flag = parseStatusFlag(it.name);
-        if (flag) activeStatusMap.set(code, flag);
-      }
-    } else {
-      statusReason = val.reason;
-    }
-    // 报价状态须遵守 TTL；当日完整股票名单可用于名称检索直到当天结束。
+    snapshotValid = val.valid;
+    statusReason = val.reason;
     const universe = val.valid ? val : validateSpotSnapshot(spotSnapshot, now, { allowExpired: true });
-    if (universe.valid && universe.universeComplete) {
-      const liveNames = new Map();
-      for (const it of universe.items) {
-        const code = String(it?.code || '').toLowerCase();
-        const name = typeof it?.name === 'string' ? it.name.trim() : '';
-        if (/^(sh|sz|bj)\d{6}$/.test(code) && name) liveNames.set(code, name);
-      }
-      const knownCodes = new Set(items.map((item) => item.code));
-      const updated = items.map((item) => {
-        const liveName = liveNames.get(item.code);
-        // 行情源的 XD/N/C 等临时简称可能截断；仅以普通现名覆盖已更名的静态条目。
-        if (item.type !== 'stock' || !liveName || parseStatusFlag(liveName)
-          || liveName === item.name) return item;
-        if (liveName === item.baseName) return { ...item, name: liveName };
-        return {
-          ...item,
-          name: liveName,
-          baseName: liveName,
-          initials: '',
-          pinyin: '',
-          baseInitials: '',
-          basePinyin: '',
-          aliases: [...item.aliases, {
-            name: item.name,
-            type: 'former',
-            initials: item.initials,
-            pinyin: item.pinyin
-          }]
-        };
-      });
-      const added = [];
-      for (const [code, name] of liveNames) {
-        if (knownCodes.has(code)) continue;
-        knownCodes.add(code);
-        const baseName = name.replace(/^(\*ST|ST|XD|XR|DR|N|C)(?=\s*[^\x20-\x7e])/i, '').trim() || name;
-        added.push({
-          code,
-          displayCode: code.toUpperCase(),
-          numCode: code.slice(2),
-          name,
-          baseName,
-          initials: '',
-          pinyin: '',
-          baseInitials: '',
-          basePinyin: '',
-          board: code.startsWith('bj') ? '北交所' : (code.startsWith('sh') ? '沪市' : '深市'),
-          type: 'stock',
-          aliases: []
-        });
-      }
-      items = updated.concat(added);
+    if (val.valid || (universe.valid && universe.universeComplete)) {
+      const projection = getProjection(items, universe.items, universe.universeComplete);
+      items = projection.items;
+      if (val.valid) activeStatusMap = projection.activeStatusMap;
     }
   }
 
@@ -798,8 +816,8 @@ export function searchStocks(rawQuery, options = {}) {
   const matched = [];
 
   for (const item of items) {
-    const activeStatus = snapshotValid ? (activeStatusMap.get(item.code) || null) : null;
-    const matchResult = evaluateItemMatch(item, query, { activeStatus, normCode });
+    const activeStatus = activeStatusMap?.get(item.code) || null;
+    const matchResult = matchPreparedItem(item, matchQuery, activeStatus);
     if (!matchResult) continue;
 
     matched.push({

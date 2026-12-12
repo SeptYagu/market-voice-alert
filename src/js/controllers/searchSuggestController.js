@@ -1,7 +1,7 @@
 // 搜索联想控制器
 import {
   loadStockDictionary,
-  searchStocks,
+  createStockSearcher,
   detectQueryMode,
   normalizeQuery
 } from '../services/stockSearchService.js';
@@ -24,6 +24,7 @@ export function createSearchSuggestController(options = {}) {
     timers = globalThis
   } = options;
 
+  const searchStocks = createStockSearcher();
   let dictionary = null;
   let dictionaryLoading = false;
   let dictionaryError = null;
