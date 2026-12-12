@@ -267,6 +267,11 @@ async function readStoredSnapshot(code, dateKey, prevClose, { includeCurrent = t
   return partial ? { ...partial, complete: false } : null;
 }
 
+export async function hasCompleteIntradayArchive(code, dateDash) {
+  const stored = await readStoredSnapshot(code, dateDash.replace(/-/g, ''), 0);
+  return stored?.complete === true;
+}
+
 function canUseIntradayArchive(dateKey, code, now) {
   if (isHistoricalIntradayDate(dateKey, code, now)) return true;
   if (!/^(sh|sz|bj)\d{6}$/.test(code)) return false;

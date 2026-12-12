@@ -231,6 +231,48 @@ QUnit.module('intraday close-time archive job', hooks => {
     assert.true((await readCache(intradayArchiveParts('sh600203', '20260908'))).data.archiveComplete);
   });
 
+  QUnit.test('the scheduler retries only missing archives once after cooldown and restart', async assert => {
+    const meta = ['meta', 'recent-chart-codes.json'];
+    const originalMeta = await readCache(meta, { skipTouch: true });
+    const [ok, recovers, empty, filledByChart] = ['sh600206', 'sh600207', 'sh600208', 'sh600209'];
+    const clock = minute => new Date(`2026-09-08T07:${minute}:00Z`);
+    const calls = [];
+    const originalFetch = globalThis.fetch;
+    let recovering = false;
+    globalThis.fetch = async raw => {
+      const code = new URL(raw).searchParams.get('code');
+      calls.push(code);
+      if (code === empty || code === filledByChart) return Response.json({ data: {} });
+      if (code === recovers && !recovering) throw new Error('temporary upstream error');
+      return Response.json(fixtureFor(code));
+    };
+    const run = minute => maybeRunScheduledArchive({ now: clock(minute), logger: null });
+    try {
+      await writeCache(meta, { data: { codes: {} } });
+      for (const code of [ok, recovers, empty, filledByChart]) recordChartView(code, clock('10').getTime());
+      await run('10');
+      assert.deepEqual(calls.splice(0).sort(), [ok, recovers, empty, filledByChart]);
+      assert.notOk(await readCache(intradayArchiveParts(recovers, '20260908')));
+      assert.deepEqual(await archiveIntradayDays(filledByChart,
+        parseTencentFiveDayMinute(fixtureFor(filledByChart), { code: filledByChart }).filter(day => day.date === '2026-09-08'),
+        { now: clock('11') }), ['2026-09-08'], 'a chart request can fill the gap before the retry');
+      archiveJobInternal.reset();
+      assert.strictEqual(await run('24'), null, 'retry cannot run before its 15-minute cooldown');
+      assert.deepEqual(calls, []);
+      recovering = true;
+      await Promise.all([run('25'), run('25')]);
+      assert.deepEqual(calls.splice(0).sort(), [recovers, empty], 'retry targets only missing codes and coalesces ticks');
+      assert.true((await readCache(intradayArchiveParts(recovers, '20260908')))?.data.archiveComplete === true);
+      archiveJobInternal.reset();
+      assert.strictEqual(await run('55'), null, 'empty sessions cannot cause unbounded retries');
+      assert.deepEqual(calls, []);
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalMeta) await writeCache(meta, originalMeta, { skipPrune: true });
+      else await rm(cachePath(...meta), { force: true });
+    }
+  });
+
   QUnit.test('the scheduler archives today after 15:10 and chart reads preserve it', async assert => {
     const code = 'sh600205';
     const before = new Date('2026-09-08T07:09:00Z');

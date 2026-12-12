@@ -3,13 +3,13 @@
 // 2026-12-07 a stock's past day could not be shown: nobody had opened its
 // intraday chart after that close, so no archive existed, and every source
 // able to rebuild a past day depended on Eastmoney, which was unreachable.
-// After each close this job fetches Tencent's five-day minute data once per
-// recently viewed A-share code and archives every complete day, so a later
-// outage cannot leave a hole for codes people actually look at.
+// After each close this job fetches Tencent's five-day minute data for
+// recently viewed A-shares and archives every complete day. Codes still
+// missing the closing session get one more attempt that same Beijing day.
 
 import { getBeijingClockParts, getBeijingDate } from '../src/js/time.js';
 import { readCache, writeCache } from './cacheStore.js';
-import { archiveIntradayDays } from './intradayService.js';
+import { archiveIntradayDays, hasCompleteIntradayArchive } from './intradayService.js';
 import { createJobRegistry } from './jobRegistry.js';
 import { fetchTencentFiveDayMinutes } from './marketData.js';
 import { mapLimit, normalizeCodeParam } from './utils.js';
@@ -21,10 +21,12 @@ const RUN_AFTER_MINUTES = 15 * 60 + 10;
 const CHECK_INTERVAL_MS = 60 * 1000;
 const PERSIST_DELAY_MS = 5 * 1000;
 const CONCURRENCY = 2;
+const RETRY_DELAY_MS = 15 * 60 * 1000;
 
 const registry = createJobRegistry();
-let state = null; // { codes: Map<code, lastViewedMs>, lastArchiveDate }
+let state = null; // { codes: Map<code, lastViewedMs>, lastArchiveDate, retry }
 let loading = null;
+let persistQueue = Promise.resolve();
 let persistTimer = null;
 let schedulerTimer = null;
 
@@ -43,7 +45,15 @@ async function loadState() {
       }
       // A view recorded before the file finished loading must not be lost.
       if (state) for (const [code, at] of state.codes) codes.set(code, Math.max(at, codes.get(code) || 0));
-      state = { codes, lastArchiveDate: (state && state.lastArchiveDate) || data.lastArchiveDate || '', loaded: true };
+      const retry = data.retry;
+      state = {
+        codes,
+        lastArchiveDate: data.lastArchiveDate || '',
+        retry: Number.isFinite(retry?.at) && Array.isArray(retry.codes)
+          ? { at: retry.at, codes: [...new Set(retry.codes.filter(isArchivableCode))].slice(0, MAX_CODES) }
+          : null,
+        loaded: true
+      };
       return state;
     }).finally(() => { loading = null; });
   }
@@ -58,12 +68,16 @@ function pruneCodes(codes, nowMs) {
   for (const [code, at] of newest) codes.set(code, at);
 }
 
-async function persistState() {
-  const current = await loadState();
-  pruneCodes(current.codes, Date.now());
-  await writeCache(META_PARTS, {
-    data: { codes: Object.fromEntries(current.codes), lastArchiveDate: current.lastArchiveDate }
-  }, { skipPrune: true });
+function persistState(nowMs = Date.now()) {
+  // A delayed view write must not replace a newer scheduler checkpoint.
+  persistQueue = persistQueue.catch(() => {}).then(async () => {
+    const current = await loadState();
+    pruneCodes(current.codes, nowMs);
+    await writeCache(META_PARTS, {
+      data: { codes: Object.fromEntries(current.codes), lastArchiveDate: current.lastArchiveDate, retry: current.retry }
+    }, { skipPrune: true });
+  });
+  return persistQueue;
 }
 
 function schedulePersist() {
@@ -98,38 +112,58 @@ async function isTradingDay(dateDash) {
   return day >= 1 && day <= 5;
 }
 
-// Archives every complete past day for the given codes (default: recently
-// viewed). Returns { codes, archived: { code: [dates] }, failed: [codes] }.
-export async function runIntradayArchive({ codes, now = new Date(), fetchDays = fetchTencentFiveDayMinutes } = {}) {
+// First pass also backfills earlier days. Retrying skips codes whose target
+// date was completed by a chart request after the first pass.
+export async function runIntradayArchive({
+  codes, now = new Date(), fetchDays = fetchTencentFiveDayMinutes, targetDate = '', retry = false, signal
+} = {}) {
   const list = Array.isArray(codes) ? codes : await getRecentChartCodes(now.getTime());
   const archived = {};
   const failed = [];
+  const missing = [];
   await mapLimit(list, CONCURRENCY, async (code) => {
+    if (signal?.aborted) return;
+    if (retry && await hasCompleteIntradayArchive(code, targetDate)) return;
     try {
-      const days = await fetchDays({ code });
+      const days = await fetchDays({ code, signal });
+      if (signal?.aborted) return;
       const written = await archiveIntradayDays(code, days, { now });
       if (written.length) archived[code] = written;
     } catch {
       failed.push(code);
     }
+    if (targetDate && !archived[code]?.includes(targetDate) && !await hasCompleteIntradayArchive(code, targetDate)) {
+      missing.push(code);
+    }
   });
-  return { codes: list.length, archived, failed };
+  return { codes: list.length, archived, failed, missing };
 }
 
 export async function maybeRunScheduledArchive({ now = new Date(), logger = console } = {}) {
   const today = getBeijingDate(now);
+  const nowMs = now.getTime();
   const clock = getBeijingClockParts(now);
   if (clock.hour * 60 + clock.minute < RUN_AFTER_MINUTES) return null;
   const current = await loadState();
-  if (current.lastArchiveDate === today) return null;
+  const retryReady = () => current.retry?.codes.length && nowMs >= current.retry.at;
+  if (current.lastArchiveDate === today && !retryReady()) return null;
   if (!(await isTradingDay(today))) return null;
-  return registry.start('intraday-archive', async () => {
-    const result = await runIntradayArchive({ now });
-    current.lastArchiveDate = today;
-    await persistState();
+  return registry.start('intraday-archive', async (job) => {
+    const retry = current.lastArchiveDate === today;
+    if (retry && !retryReady()) return null;
+    const result = await runIntradayArchive({
+      codes: retry ? current.retry.codes : undefined, now, targetDate: today, retry, signal: job.signal
+    });
+    if (!await job.commit(async () => {
+      current.lastArchiveDate = today;
+      current.retry = !retry && result.missing.length
+        ? { at: nowMs + RETRY_DELAY_MS, codes: result.missing }
+        : null;
+      await persistState(nowMs);
+    })) return null;
     if (logger && logger.info) {
       const days = Object.values(result.archived).reduce((n, dates) => n + dates.length, 0);
-      logger.info(`intraday archive ${today}: ${result.codes} codes, ${days} days written, ${result.failed.length} failed`);
+      logger.info(`intraday archive ${today}${retry ? ' retry' : ''}: ${result.codes} codes, ${days} days written, ${result.failed.length} failed, ${result.missing.length} missing`);
     }
     return result;
   });
