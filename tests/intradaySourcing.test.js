@@ -427,6 +427,69 @@ QUnit.module('kline sourcing: coverage and force', hooks => {
     assert.ok(klineInternal.getEastmoneyBreakerState().disabledUntil > Date.now(), 'no host answered: breaker open');
   });
 
+  QUnit.test('a hanging primary leaves time to try a healthy mirror', async assert => {
+    const hosts = [];
+    klineInternal.setEastmoneyTimings({ attemptMs: 70, budgetMs: 110 });
+    globalThis.fetch = async (raw, { signal }) => {
+      const host = new URL(raw).hostname;
+      hosts.push(host);
+      if (host === 'push2his.eastmoney.com') {
+        return new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      }
+      if (host === '90.push2his.eastmoney.com') return eastmoneyDaily(['2026-09-08']);
+      throw new Error(`unexpected upstream: ${host}`);
+    };
+    const result = await klineInternal.fetchKlineNetwork('sh600315', '1d').catch(error => error);
+    assert.strictEqual(result.upstreamSource, 'eastmoney');
+    assert.deepEqual(hosts, ['push2his.eastmoney.com', '90.push2his.eastmoney.com']);
+  });
+
+  QUnit.test('a body AbortError without caller cancellation still falls back to Tencent', async assert => {
+    const code = 'sh600316';
+    klineInternal.setEastmoneyTimings({ attemptMs: 25, budgetMs: 75 });
+    globalThis.fetch = async (raw, { signal }) => {
+      const url = new URL(raw);
+      if (url.hostname.includes('eastmoney')) {
+        return { ok: true, json: () => new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new DOMException('Body timed out', 'AbortError')), { once: true });
+        }) };
+      }
+      if (url.searchParams.get('param')) return legacyDaily(code, ['2026-09-08']);
+      throw new Error(`unexpected upstream: ${url.hostname}`);
+    };
+    const result = await klineInternal.fetchKlineNetwork(code, '1d').catch(error => error);
+    assert.strictEqual(result.upstreamSource, 'tencent-legacy');
+  });
+
+  QUnit.test('caller cancellation with a custom reason stops the entire source chain', async assert => {
+    const controller = new AbortController();
+    const reason = new Error('chart closed');
+    const calls = [];
+    globalThis.fetch = async (raw, { signal }) => {
+      calls.push(new URL(raw).hostname);
+      signal.throwIfAborted();
+      return { ok: true, json: async () => { controller.abort(reason); signal.throwIfAborted(); } };
+    };
+    const error = await klineInternal.fetchKlineNetwork('sh600317', '1d', controller.signal).catch(err => err);
+    assert.strictEqual(error, reason);
+    assert.deepEqual(calls, ['push2his.eastmoney.com']);
+    assert.strictEqual(klineInternal.getEastmoneyBreakerState().failures, 0, 'cancellation is not an upstream failure');
+  });
+
+  QUnit.test('concurrent all-host failures only open one breaker generation', async assert => {
+    const calls = [];
+    stubUpstreams('sh600318', 'unreachable', calls);
+    const results = await Promise.all([
+      klineInternal.fetchKlineNetwork('sh600318', '1d'),
+      klineInternal.fetchKlineNetwork('sh600318', '1d'),
+      klineInternal.fetchKlineNetwork('sh600318', '1d')
+    ]);
+    assert.true(results.every(result => result.upstreamSource === 'tencent-legacy'));
+    assert.strictEqual(klineInternal.getEastmoneyBreakerState().trips, 1);
+  });
+
   QUnit.test('HTTP errors still need three failed rounds to open the breaker', async assert => {
     const calls = [];
     stubUpstreams('sh600313', 'http502', calls);

@@ -26,6 +26,7 @@ const EASTMONEY_DEFAULT_TIMINGS = Object.freeze({ attemptMs: 4000, budgetMs: 600
 let eastmoneyTimings = { ...EASTMONEY_DEFAULT_TIMINGS };
 let eastmoneyTrips = 0;
 let eastmoneyProbeInFlight = false;
+let eastmoneyGeneration = 0;
 const TENCENT_MIN_REQUEST_INTERVAL_MS = 175;
 const TENCENT_WAF_COOLDOWN_MS = 30 * 1000;
 let eastmoneyFailures = 0;
@@ -94,6 +95,8 @@ export function getKlineTtlMs(period) {
 // ---------------------------------------------------------------------------
 
 function tripEastmoneyBreaker() {
+  eastmoneyGeneration += 1;
+  eastmoneyProbeInFlight = false;
   eastmoneyFailures = Math.max(eastmoneyFailures, EASTMONEY_FAILURE_LIMIT);
   eastmoneyTrips += 1;
   // A host that stays down is retried less and less often: 1, 2, 4 … 10 min.
@@ -102,6 +105,7 @@ function tripEastmoneyBreaker() {
 }
 
 function resetEastmoneyBreakerState() {
+  eastmoneyGeneration += 1;
   eastmoneyFailures = 0;
   eastmoneyDisabledUntil = 0;
   eastmoneyTrips = 0;
@@ -119,7 +123,9 @@ function resetEastmoneyBreakerState() {
 // - after the cooldown a single request probes Eastmoney (others skip it),
 //   and a failed probe reopens the breaker with a doubled cooldown.
 async function fetchEastmoneyKlineSource(code, period, signal) {
+  signal?.throwIfAborted();
   if (!buildEastmoneyKlineUrl(code, period)) throw new Error('Eastmoney kline: unsupported code');
+  const generation = eastmoneyGeneration;
   let probing = false;
   if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) {
     if (Date.now() < eastmoneyDisabledUntil || eastmoneyProbeInFlight) throw new Error('Eastmoney kline breaker open');
@@ -132,42 +138,51 @@ async function fetchEastmoneyKlineSource(code, period, signal) {
     // healthy (9/10). Rotate hosts and only count one failure after a full
     // host round fails, so a single bad round does not trip the breaker.
     const hosts = ['push2his.eastmoney.com', '90.push2his.eastmoney.com', 'push2delay.eastmoney.com'];
-    const deadline = Date.now() + eastmoneyTimings.budgetMs;
+    const deadline = performance.now() + eastmoneyTimings.budgetMs;
     let lastRoundError = null;
     let answered = false;
-    for (const host of hosts) {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const remaining = deadline - Date.now();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      for (const [index, host] of hosts.entries()) {
+        const remaining = deadline - performance.now();
         if (remaining <= 0) break;
+        // Give every primary/mirror a slot before retrying any host. Keep the
+        // deadline across both rounds and share what is left among this round's hosts.
+        const timeoutMs = Math.min(eastmoneyTimings.attemptMs, Math.ceil(remaining / (hosts.length - index)));
         try {
           const res = await fetchWithTimeout(buildEastmoneyKlineUrl(code, period, host), {
             signal,
-            timeoutMs: Math.min(eastmoneyTimings.attemptMs, remaining),
+            timeoutMs,
             headers: { referer: 'https://quote.eastmoney.com/', 'user-agent': 'Mozilla/5.0' }
           });
           answered = true;
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const parsed = parseEastmoneyKline(await res.json());
+          signal?.throwIfAborted();
           if (parsed && parsed.items && parsed.items.length) {
-            resetEastmoneyBreakerState();
+            if (generation === eastmoneyGeneration) resetEastmoneyBreakerState();
             return parsed;
           }
           lastRoundError = new Error('Empty Eastmoney kline response');
         } catch (e) {
-          if (e && e.name === 'AbortError') throw e;
+          // Reading the body can also reject with AbortError on a local timeout.
+          signal?.throwIfAborted();
           lastRoundError = e;
         }
       }
     }
-    if (!answered || probing) {
-      tripEastmoneyBreaker();
-    } else {
-      eastmoneyFailures += 1;
-      if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) tripEastmoneyBreaker();
+    // An older request can still return data, but only the current generation
+    // can close the breaker, extend cooldown, or release a half-open probe.
+    if (generation === eastmoneyGeneration) {
+      if (!answered || probing) {
+        tripEastmoneyBreaker();
+      } else {
+        eastmoneyFailures += 1;
+        if (eastmoneyFailures >= EASTMONEY_FAILURE_LIMIT) tripEastmoneyBreaker();
+      }
     }
     throw lastRoundError || new Error('Eastmoney kline failed');
   } finally {
-    if (probing) eastmoneyProbeInFlight = false;
+    if (probing && generation === eastmoneyGeneration) eastmoneyProbeInFlight = false;
   }
 }
 
@@ -255,8 +270,10 @@ async function fetchKlineNetwork(code, period, signal, { requiredDate = '' } = {
   const answered = [];
   for (const source of KLINE_SOURCES) {
     if (source.periods && !source.periods.includes(period)) continue;
+    signal?.throwIfAborted();
     try {
       const parsed = await source.fetch(code, period, signal);
+      signal?.throwIfAborted();
       if (!parsed || !Array.isArray(parsed.items) || !parsed.items.length) continue;
       answered.push(source.id);
       const result = { ...parsed, upstreamSource: source.id };
@@ -265,7 +282,7 @@ async function fetchKlineNetwork(code, period, signal, { requiredDate = '' } = {
       if (hasDailyBar(result, requiredDate)) return withCoverage(result, requiredDate, lastBarDate, false, answered);
       if (!best || lastBarDate > best.lastBarDate) best = { result, lastBarDate };
     } catch (error) {
-      if (error && error.name === 'AbortError') throw error;
+      signal?.throwIfAborted();
       lastError = error;
     }
   }
