@@ -8,7 +8,7 @@ import {
   parseTencentKline,
   periodToKlt
 } from '../src/js/kline.js';
-import { getBeijingDate } from '../src/js/time.js';
+import { chartTimeToDate, getBeijingDate } from '../src/js/time.js';
 import { resolveLatestTradingDate, shiftTradingDate } from '../src/js/tradeCalendar.js';
 import { getOrRefresh, readCache } from './cacheStore.js';
 import { beijingDateKey, fetchWithTimeout, normalizeCodeParam, normalizeDateKey, sanitizeSegment } from './utils.js';
@@ -246,11 +246,9 @@ export const KLINE_SOURCES = Object.freeze([
 ]);
 
 // Walks the sources in order. Without `requiredDate` the first non-empty
-// answer wins (momentum scans rely on that). With it, an answer whose last
-// bar is older than `requiredDate` is kept only as a fallback while the next
-// source is tried: one upstream lagging a day used to leave a silent hole in
-// the chart. When every source agrees the day is missing (a suspension), the
-// best answer is returned with coverage.gap = true.
+// answer wins (momentum scans rely on that). A later bar does not prove that
+// `requiredDate` is present. If no answer contains it, return the newest
+// usable answer and mark the gap without guessing why the bar is absent.
 async function fetchKlineNetwork(code, period, signal, { requiredDate = '' } = {}) {
   let best = null;
   let lastError = null;
@@ -264,7 +262,7 @@ async function fetchKlineNetwork(code, period, signal, { requiredDate = '' } = {
       const result = { ...parsed, upstreamSource: source.id };
       if (!requiredDate) return result;
       const lastBarDate = getLastKlineDate(result.items);
-      if (lastBarDate >= requiredDate) return withCoverage(result, requiredDate, lastBarDate, false, answered);
+      if (hasDailyBar(result, requiredDate)) return withCoverage(result, requiredDate, lastBarDate, false, answered);
       if (!best || lastBarDate > best.lastBarDate) best = { result, lastBarDate };
     } catch (error) {
       if (error && error.name === 'AbortError') throw error;
@@ -273,6 +271,16 @@ async function fetchKlineNetwork(code, period, signal, { requiredDate = '' } = {
   }
   if (best) return withCoverage(best.result, requiredDate, best.lastBarDate, true, answered);
   throw lastError || new Error('Empty kline response');
+}
+
+function hasDailyBar(data, date) {
+  return Array.isArray(data?.items) && data.items.some(item => chartTimeToDate(item?.time) === date);
+}
+
+function canReuseDailyCoverage(data, requiredDate) {
+  return hasDailyBar(data, requiredDate) || (
+    data?.coverage?.requiredDate === requiredDate && data.coverage.gap === true
+  );
 }
 
 function withCoverage(result, requiredDate, lastBarDate, gap, sources) {
@@ -308,19 +316,38 @@ export async function getCachedKline({ code: rawCode, period = '1d', signal, for
     err.statusCode = 400;
     throw err;
   }
-  const requiredDate = safePeriod === '1d' ? await resolveRequiredDailyDate(now) : '';
-
-  const result = await getOrRefresh(
+  const requiredDate = safePeriod === '1d' && /^(?:sh|sz|bj)\d{6}$/i.test(code)
+    ? await resolveRequiredDailyDate(now) : '';
+  const refresh = (forceRefresh) => getOrRefresh(
     ['kline', code, `${safePeriod}.json`],
     getKlineTtlMs(safePeriod),
     () => fetchKlineNetwork(code, safePeriod, signal, { requiredDate }),
     {
-      force: !!force,
-      // A forced reload still reuses an answer a few seconds old, so the
-      // reload button and the 15 s minute refresh cannot hammer upstreams.
-      forceMinAgeMs: MINUTE_PERIODS.has(safePeriod) ? FORCE_MIN_AGE_MS.minute : FORCE_MIN_AGE_MS.long
+      force: forceRefresh,
+      // A forced reload still reuses a recent eligible answer so the reload
+      // button and the 15 s minute refresh cannot hammer upstreams.
+      forceMinAgeMs: MINUTE_PERIODS.has(safePeriod) ? FORCE_MIN_AGE_MS.minute : FORCE_MIN_AGE_MS.long,
+      canReuse: requiredDate ? data => canReuseDailyCoverage(data, requiredDate) : undefined
     }
   );
+  let result = await refresh(!!force);
+  // Momentum may own the shared refresh and stop at the first usable source.
+  // If it did not cover our date, try once with the chart's requirement.
+  if (requiredDate && result.source === 'network' && !canReuseDailyCoverage(result.data, requiredDate)) {
+    result = await refresh(true);
+  }
+  if (requiredDate && hasDailyBar(result.data, requiredDate)) {
+    const { data } = result;
+    if (data.coverage?.requiredDate !== requiredDate || data.coverage.gap !== false) {
+      return { ...result, data: withCoverage(data, requiredDate, getLastKlineDate(data.items), false,
+        data.upstreamSource ? [data.upstreamSource] : []) };
+    }
+  } else if (result.data?.coverage && (!requiredDate || !canReuseDailyCoverage(result.data, requiredDate))) {
+    // Do not present old coverage metadata as checked for another date/market.
+    const data = { ...result.data };
+    delete data.coverage;
+    return { ...result, data };
+  }
   return result;
 }
 

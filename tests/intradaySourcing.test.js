@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { readCache, writeCache } from '../server/cacheStore.js';
+import { rm } from 'node:fs/promises';
+import { cachePath, readCache, writeCache } from '../server/cacheStore.js';
 import {
   archiveIntradayDays,
   getCachedIntraday,
@@ -309,6 +310,55 @@ QUnit.module('kline sourcing: coverage and force', hooks => {
     assert.equal(result.upstreamSource, 'tencent-legacy', 'the newer of the two answers');
     assert.true(result.coverage.gap);
     assert.equal(result.coverage.lastBarDate, '2026-09-07');
+  });
+
+  QUnit.test('daily coverage requires the exact date even when a newer bar exists', async assert => {
+    const code = 'sh600306';
+    globalThis.fetch = async raw => {
+      const url = new URL(raw);
+      if (url.hostname.includes('eastmoney')) return eastmoneyDaily(['2026-09-07', '2026-09-09']);
+      if (url.searchParams.get('param')) return legacyDaily(code, ['2026-09-07', '2026-09-08']);
+      throw new Error(`down: ${url.hostname}`);
+    };
+    const result = await klineInternal.fetchKlineNetwork(code, '1d', undefined, { requiredDate: '2026-09-08' });
+    assert.strictEqual(result.upstreamSource, 'tencent-legacy');
+    assert.true(result.items.some(item => item.time === '2026-09-08'));
+    assert.false(result.coverage.gap);
+  });
+
+  QUnit.test('daily coverage refreshes a fresh snapshot with obsolete coverage, but not HK data', async assert => {
+    const calendar = ['calendar', 'trade-dates.json'];
+    const originalCalendar = await readCache(calendar, { skipTouch: true });
+    const code = 'sh600307';
+    const hkCode = 'hk00700';
+    let eastmoneyCalls = 0;
+    globalThis.fetch = async raw => {
+      if (!new URL(raw).hostname.includes('eastmoney')) throw new Error('unexpected upstream');
+      eastmoneyCalls++;
+      return eastmoneyDaily(['2026-09-08', '2026-09-09']);
+    };
+    const oldData = {
+      items: [{ time: '2026-09-07' }, { time: '2026-09-09' }],
+      coverage: { requiredDate: '2026-09-08', lastBarDate: '2026-09-09', gap: false, sources: ['eastmoney'] }
+    };
+    try {
+      await writeCache(calendar, { data: { dates: ['2026-09-07', '2026-09-08', '2026-09-09', '2026-09-10'] } });
+      await writeCache(['kline', code, '1d.json'], { data: oldData });
+      await writeCache(['kline', hkCode, '1d.json'], { data: oldData });
+      const hk = await getCachedKline({ code: hkCode });
+      assert.strictEqual(hk.source, 'cache');
+      assert.notOk(hk.data.coverage, 'an A-share calendar does not describe HK coverage');
+      assert.strictEqual(eastmoneyCalls, 0);
+      const now = new Date('2026-09-09T02:00:00Z');
+      const updated = await getCachedKline({ code, force: true, now });
+      assert.strictEqual(updated.source, 'network', 'force throttle cannot reuse invalid coverage');
+      assert.true(updated.data.items.some(it => it.time === '2026-09-08'));
+      assert.strictEqual((await getCachedKline({ code, now })).source, 'cache');
+      assert.strictEqual(eastmoneyCalls, 1);
+    } finally {
+      if (originalCalendar) await writeCache(calendar, originalCalendar);
+      else await rm(cachePath(...calendar), { force: true });
+    }
   });
 
   QUnit.test('force refetches a fresh cache entry older than the minimum age', async assert => {

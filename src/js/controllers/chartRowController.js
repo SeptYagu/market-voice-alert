@@ -62,16 +62,13 @@ export function getPrevCloseForDate(items, date, tradingDates = []) {
   return Number.isFinite(val) && val > 0 ? val : null;
 }
 
-// Trading days missing between the last two daily bars, typically after the
-// live quote appended today's bar to a K-line that ends two days back. Only
-// used when the server could not check coverage itself: when it did
-// (coverage.requiredDate set), its answer stands, and coverage.gap means
-// every source agrees the day is absent (a suspension), which is not a hole.
+// Prefer the date actually checked by the server; otherwise look for trading
+// days between the last two bars (e.g. after appending today's live quote).
 export function detectKlineGap(code, data, period, tradingDates) {
   if (period !== '1d' || !A_SHARE_RE.test(String(code || ''))) return [];
+  if (data?.coverage?.requiredDate) return data.coverage.gap ? [data.coverage.requiredDate] : [];
   const items = data && Array.isArray(data.items) ? data.items : [];
   if (items.length < 2) return [];
-  if (data.coverage && data.coverage.requiredDate) return [];
   const prevDate = chartTimeToDate(items[items.length - 2].time);
   const lastDate = chartTimeToDate(items[items.length - 1].time);
   return findMissingTradingDates(prevDate, lastDate, tradingDates);
@@ -272,7 +269,7 @@ export class ChartRowManager {
   // try the next one.
   checkKlineGap(code, inst) {
     inst.klineGap = detectKlineGap(code, inst.klineData, inst.period, this.getTradingDates());
-    if (!inst.klineGap.length) return;
+    if (!inst.klineGap.length || inst.klineData?.coverage?.requiredDate) return;
     const nowMs = Date.now();
     if (nowMs - (this.gapReloadAt.get(code) || 0) < GAP_RELOAD_INTERVAL_MS) return;
     this.gapReloadAt.set(code, nowMs);

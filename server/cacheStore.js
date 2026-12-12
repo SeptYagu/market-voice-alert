@@ -79,7 +79,10 @@ export async function writeCache(parts, payload, opts = {}) {
 
 export async function getOrRefresh(parts, ttlMs, refreshFn, opts = {}) {
   const cached = await readCache(parts);
-  if (!opts.force && isFresh(cached, ttlMs)) {
+  // A consumer may require more than age (e.g. a bar for a specific date).
+  // An ineligible snapshot can still be returned as stale on refresh failure.
+  const canReuse = cached && (!opts.canReuse || opts.canReuse(cached.data));
+  if (!opts.force && canReuse && isFresh(cached, ttlMs)) {
     return {
       source: 'cache',
       stale: false,
@@ -93,7 +96,7 @@ export async function getOrRefresh(parts, ttlMs, refreshFn, opts = {}) {
   if (
     opts.force &&
     forceMinAgeMs > 0 &&
-    cached &&
+    canReuse &&
     Number(cached.generatedAt) > 0 &&
     nowMs() - Number(cached.generatedAt) < forceMinAgeMs
   ) {

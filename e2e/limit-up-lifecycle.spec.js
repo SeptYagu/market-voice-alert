@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { setupApiMocks, clearLocalStorage, stubWebSpeech, stubNotification } from './helpers.js';
+import { setupApiMocks, clearLocalStorage, stubWebSpeech, stubNotification, serverKlineEnvelope } from './helpers.js';
 
 test('expanded limit-up chart survives broken/resealed moves and force reload bypasses cache', async ({ page }) => {
   await clearLocalStorage(page); await stubWebSpeech(page); await stubNotification(page); await setupApiMocks(page);
@@ -31,5 +31,19 @@ test('expanded limit-up chart survives broken/resealed moves and force reload by
   const request = page.waitForRequest(req => req.url().includes('/api/cache/kline?') && req.url().includes('force=1'));
   await page.locator('#lu-chart-reload-sh600519').click();
   await request;
+  await expect(page.locator('#lu-chart-host-sh600519 canvas').first()).toBeVisible();
+});
+
+test('daily chart displays the trading day missing from the server response', async ({ page }) => {
+  await clearLocalStorage(page); await stubWebSpeech(page); await stubNotification(page); await setupApiMocks(page);
+  await page.route('**/api/cache/kline**', async route => {
+    const envelope = serverKlineEnvelope();
+    envelope.data.items = envelope.data.items.filter(item => item.time !== '2026-06-05');
+    envelope.data.coverage = { requiredDate: '2026-06-05', gap: true };
+    await route.fulfill({ json: envelope });
+  });
+  await page.goto('http://127.0.0.1:5173/#/limit-up');
+  await page.locator('tr[data-code="sh600519"]').click();
+  await expect(page.locator('#lu-chart-status-sh600519')).toContainText('缺 2026-06-05');
   await expect(page.locator('#lu-chart-host-sh600519 canvas').first()).toBeVisible();
 });

@@ -264,7 +264,7 @@ QUnit.module('ChartRowManager', () => {
     t.deepEqual(detectKlineGap('sh600000', { items }, '1w', dates), [], 'daily only');
     t.deepEqual(detectKlineGap('hk00700', { items }, '1d', dates), [], 'A-share calendar only');
     t.deepEqual(detectKlineGap('sh600000', { items, coverage: { requiredDate: '2026-09-08', lastBarDate: '2026-09-04', gap: true } }, '1d', dates),
-      [], 'every server source agreed the days are absent (suspension)');
+      ['2026-09-08'], 'a server-checked missing day is displayed without assuming a suspension');
   });
 
   QUnit.test('formatKlineStatus shows stale data and missing days', (t) => {
@@ -300,6 +300,12 @@ QUnit.module('ChartRowManager', () => {
       mgr.checkKlineGap('sh600777', inst);
       await new Promise((resolve) => setTimeout(resolve, 20));
       t.equal(urls.length, 2, 'throttled within a minute');
+      mgr.gapReloadAt.clear();
+      inst.klineData.coverage = { requiredDate: '2026-09-08', gap: true };
+      mgr.checkKlineGap('sh600777', inst);
+      t.deepEqual(inst.klineGap, ['2026-09-08'], 'display the server-checked gap');
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      t.equal(urls.length, 2, 'do not force another reload for a server-checked gap');
     } finally {
       mgr.destroyAll();
       globalThis.fetch = originalFetch;
