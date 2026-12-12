@@ -131,6 +131,55 @@ QUnit.module('intraday sourcing: Tencent five-day minutes', hooks => {
     assert.equal(Number(result.data.items[0].percent.toFixed(2)), 5, 'percent is recomputed from it');
   });
 
+  QUnit.test('shared intraday refresh applies the prior close separately for each caller', async assert => {
+    const code = 'sh600106';
+    const date = '20260907';
+    let minuteRequests = 0;
+    globalThis.fetch = async raw => {
+      const url = new URL(raw);
+      if (isFiveDayRequest(url)) return Response.json({ data: {} });
+      if (url.pathname.endsWith('/stock_zh_a_hist_min_em')) {
+        minuteRequests++;
+        return Response.json([{ 时间: '2026-09-07 15:00:00', 开盘: 12, 收盘: 12, 最高: 12, 最低: 12 }]);
+      }
+      throw new Error(`unexpected upstream: ${url.hostname}`);
+    };
+    const [first, second] = await Promise.all([
+      getCachedIntraday({ code, date, prevClose: 10 }),
+      getCachedIntraday({ code, date, prevClose: 8 })
+    ]);
+    assert.equal(minuteRequests, 1, 'same code and date share a fetch');
+    assert.deepEqual([first.data.preClose, second.data.preClose], [10, 8]);
+    assert.deepEqual([first, second].map(r => Math.round(r.data.items[0].changePercent)), [20, 50]);
+    const stored = await readCache(intradayArchiveParts(code, date));
+    assert.strictEqual(stored.data.preClose, 0, 'the shared cache stores no caller fallback');
+    assert.strictEqual(stored.data.items[0].percent, 0);
+    const third = await getCachedIntraday({ code, date, prevClose: 6 });
+    assert.strictEqual(third.source, 'cache');
+    assert.strictEqual(third.data.preClose, 6);
+  });
+
+  QUnit.test('old AKTools snapshots no longer reuse another caller’s prior close', async assert => {
+    const code = 'sh600107';
+    const date = '20260907';
+    const parts = intradayArchiveParts(code, date);
+    const data = completeDay('2026-09-07', { preClose: 7, close: 12 });
+    await writeCache(parts, {
+      generatedAt: Date.parse('2026-09-08T01:00:00Z'),
+      data: { ...data, source: 'aktools-stock_zh_a_hist_min_em', items: data.items.map(item => ({
+        ...item, preClose: 7, percent: 71, changePercent: 71
+      })) }
+    });
+    const withFallback = await getCachedIntraday({ code, date, prevClose: 8 });
+    assert.strictEqual(withFallback.source, 'cache');
+    assert.strictEqual(withFallback.data.preClose, 8);
+    assert.strictEqual(withFallback.data.items[0].percent, 50);
+    const withoutFallback = await getCachedIntraday({ code, date });
+    assert.strictEqual(withoutFallback.data.preClose, 0);
+    assert.strictEqual(withoutFallback.data.items[0].percent, 0);
+    assert.strictEqual((await readCache(parts)).data.preClose, 7, 'legacy read correction does not rewrite disk');
+  });
+
   QUnit.test('a past day no source has is answered empty and not cached', async assert => {
     const code = 'sh600105';
     klineInternal.resetEastmoneyBreaker();

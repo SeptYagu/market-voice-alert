@@ -389,12 +389,19 @@ async function fetchIntradayNetwork(ctx) {
   throw emptyResultError(`${ctx.selectedDate} 暂无分时数据`);
 }
 
-// Sources that carry their own previous close (Tencent qt/prec, trends2) win.
-// The caller's prevClose only fills in data that has none, e.g. AKTools.
+const SOURCES_WITHOUT_PREV_CLOSE = new Set([
+  'aktools-stock_intraday_em', 'aktools-stock_zh_a_hist_min_em', 'eastmoney-kline-1m'
+]);
+
+// These sources have no session previous close; a positive close in an old
+// shared snapshot came from its first caller. Never override Tencent/trends2
+// snapshots with a positive close, because those may carry upstream values.
 function applyFallbackPrevClose(data, prevClose) {
-  if (!data || Number(data.preClose) > 0) return data;
+  if (!data || !Array.isArray(data.items)) return data;
+  const hasStoredClose = Number(data.preClose) > 0;
+  if (hasStoredClose && !SOURCES_WITHOUT_PREV_CLOSE.has(data.source)) return data;
   const pc = parsePositiveNumber(prevClose, 0);
-  if (!pc || !Array.isArray(data.items)) return data;
+  if (!pc && !hasStoredClose) return data;
   return {
     ...data,
     preClose: pc,
@@ -432,7 +439,8 @@ export async function getCachedIntraday({
     selectedDate,
     live,
     now,
-    common: { code, name: code, date: selectedDate, prevClose, signal }
+    // A single refresh is shared by all callers for this code and date.
+    common: { code, name: code, date: selectedDate, signal }
   };
   const finish = (result, extraStale = false) => ({
     ...result,
