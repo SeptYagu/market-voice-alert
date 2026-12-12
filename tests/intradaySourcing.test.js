@@ -181,9 +181,33 @@ QUnit.module('intraday close-time archive job', hooks => {
     assert.true((await readCache(intradayArchiveParts('sh600203', '20260908'))).data.archiveComplete);
   });
 
-  QUnit.test('the scheduled run waits for 15:10 Beijing', async assert => {
-    // The test clock is 10:00 Beijing on a trading day.
-    assert.equal(await maybeRunScheduledArchive({ now: new Date(), logger: null }), null);
+  QUnit.test('the scheduler archives today after 15:10 and chart reads preserve it', async assert => {
+    const code = 'sh600205';
+    const before = new Date('2026-09-08T07:09:00Z');
+    const after = new Date('2026-09-08T07:10:00Z');
+    const original = globalThis.fetch;
+    let calls = 0;
+    recordChartView(code, before.getTime());
+    globalThis.fetch = async (raw) => {
+      calls++;
+      if (isFiveDayRequest(new URL(raw))) return Response.json(fixtureFor(code));
+      throw new Error('unexpected upstream');
+    };
+    try {
+      assert.strictEqual(await maybeRunScheduledArchive({ now: before, logger: null }), null);
+      assert.strictEqual(calls, 0);
+      const result = await maybeRunScheduledArchive({ now: after, logger: null });
+      assert.ok(result.archived[code]?.includes('2026-09-08'), 'today is archived at the close');
+      const stored = await readCache(intradayArchiveParts(code, '20260908'));
+      assert.true(stored?.data.archiveComplete === true, 'same-day archive is written as complete');
+      assert.strictEqual(await maybeRunScheduledArchive({ now: after, logger: null }), null, 'daily run is not repeated');
+      const callsAfterJob = calls;
+      const chart = await getCachedIntraday({ code, date: '20260908', now: after });
+      assert.strictEqual(chart.source, 'cache', 'after-close reads use the archive, not the 10-second live TTL');
+      assert.strictEqual(calls, callsAfterJob);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });
 

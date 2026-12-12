@@ -267,9 +267,15 @@ async function readStoredSnapshot(code, dateKey, prevClose, { includeCurrent = t
   return partial ? { ...partial, complete: false } : null;
 }
 
-// Writes every complete past day in `days` that has no complete archive yet.
-// Used by the Tencent five-day source (one request repairs the neighbouring
-// days too) and by the close-time archive job. Returns the dates written.
+function canUseIntradayArchive(dateKey, code, now) {
+  if (isHistoricalIntradayDate(dateKey, code, now)) return true;
+  if (!/^(sh|sz|bj)\d{6}$/.test(code)) return false;
+  const stamp = beijingStamp(now.getTime());
+  return dateKey === stamp.date.replace(/-/g, '') && stamp.minutes >= 15 * 60 + 5;
+}
+
+// Writes complete past days and today's closed A-share session. Used by the
+// Tencent five-day source and the close-time job. Returns the dates written.
 export async function archiveIntradayDays(code, days, { now = new Date(), skipDate = '' } = {}) {
   const written = [];
   const normalizedCode = normalizeCodeParam(code);
@@ -278,7 +284,7 @@ export async function archiveIntradayDays(code, days, { now = new Date(), skipDa
   for (const day of days) {
     if (!day || typeof day.date !== 'string' || day.date === skipDate) continue;
     const dateKey = day.date.replace(/-/g, '');
-    if (!isHistoricalIntradayDate(dateKey, normalizedCode, now)) continue;
+    if (!canUseIntradayArchive(dateKey, normalizedCode, now)) continue;
     const data = filterIntradaySessions(day, day.date, normalizedCode);
     if (!hasItems(data) || !isHistoricalSnapshotComplete(generatedAt, day.date, data, normalizedCode)) continue;
     const existing = await readStoredSnapshot(normalizedCode, dateKey, day.preClose);
@@ -419,6 +425,7 @@ export async function getCachedIntraday({
   const selectedDate = dateKeyToDash(dateKey);
   const historical = isHistoricalIntradayDate(dateKey, code, now);
   const live = allowLatestTickSource && !historical;
+  const archiveEligible = canUseIntradayArchive(dateKey, code, now);
   const ctx = {
     code,
     dateKey,
@@ -436,7 +443,7 @@ export async function getCachedIntraday({
     }, prevClose)
   });
 
-  if (!live) {
+  if (!live || archiveEligible) {
     const stored = await readStoredSnapshot(code, dateKey, prevClose);
     if (stored && stored.complete) {
       return finish({ source: 'cache', stale: false, generatedAt: stored.generatedAt, ttlMs: stored.ttlMs, data: stored.data });
