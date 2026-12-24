@@ -329,6 +329,39 @@ QUnit.module('Phase 1: 多市场策略派发与语音调度隔离', () => {
     t.false(isUsDaylightSavingTime(new Date('2026-01-01T12:00:00Z')), '1月为美股冬令时');
   });
 
+  QUnit.test('published short sessions and holidays gate regular HK/US equity voice independently', (t) => {
+    const fixtures = [
+      ['hk00700', '2026-12-24T11:59:00+08:00', true],
+      ['hk00700', '2026-12-24T12:00:00+08:00', false],
+      ['hk00700', '2026-12-24T15:19:00+08:00', false],
+      ['hk00700', '2026-12-31T13:01:00+08:00', false],
+      ['hk00700', '2027-02-05T14:00:00+08:00', false],
+      ['hk00700', '2026-12-25T10:00:00+08:00', false],
+      ['hk00700', '2026-12-23T14:00:00+08:00', true],
+      ['usAAPL', '2026-12-24T12:59:00-05:00', true],
+      ['usAAPL', '2026-12-24T13:00:00-05:00', false],
+      ['usAAPL', '2026-12-24T14:00:00-05:00', false],
+      ['usAAPL', '2026-12-25T10:00:00-05:00', false],
+      ['usAAPL', '2027-12-24T10:00:00-05:00', false],
+      ['usAAPL', '2026-11-27T14:00:00-05:00', false],
+      ['usAAPL', '2026-12-23T15:59:00-05:00', true],
+      ['usAAPL', '2026-07-06T15:59:00-04:00', true],
+      ['usAAPL', '2027-12-31T14:00:00-05:00', true]
+    ];
+    for (const [code, stamp, eligible] of fixtures) {
+      const now = new Date(stamp);
+      t.equal(resolveSessionStrategy(code).isTradingNow(now), eligible, `${code} ${stamp}`);
+      const schedule = decideVoiceSchedule({ codes: [code], settings: { enabled: true }, now });
+      t.equal(schedule.timerShouldRun, eligible, `timer: ${code} ${stamp}`);
+      t.true(schedule.enabled, 'an extended-hours subscription keeps the user’s armed preference');
+    }
+    const afternoon = new Date('2026-12-24T13:30:00+08:00');
+    t.equal(hkStockStrategy.getSession(afternoon), 'after-close', 'not a lunch break before a second session');
+    t.deepEqual(getVoiceEligibleCodes(['hk00700', 'sh600519'], { enabled: true }, afternoon, ['2026-12-24']),
+      ['sh600519'], 'HK closure does not mute another open market');
+    t.deepEqual(getVoiceEligibleCodes(['hk00700'], { enabled: false }, afternoon), ['hk00700'], 'manual override unchanged');
+  });
+
   QUnit.test('CME 外盘期货冬夏令时结算窗口判定', (t) => {
     // 夏令时（如 7 月某周三）：05:00 - 06:00 为休市结算，06:30 为交易中
     const summerBreak = new Date('2026-07-08T05:30:00+08:00');

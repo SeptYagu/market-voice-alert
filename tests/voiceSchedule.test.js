@@ -57,6 +57,20 @@ QUnit.module('services.voiceSchedule: 停播提示后的最后一轮', () => {
     t.deepEqual(nightClose.finalCodes, nightLive.eligibleCodes, '夜盘 02:30 收盘同样补播');
   });
 
+  QUnit.test('HK-only short session ends at noon; an ordinary HK lunch remains a break', (t) => {
+    for (const [date, notice] of [['2026-12-24', '已收盘'], ['2026-12-23', '中午休市']]) {
+      const [before, after] = run([
+        { now: `${date}T11:59:30+08:00`, codes: ['hk00700'] },
+        { now: `${date}T12:00:30+08:00`, codes: ['hk00700'] }
+      ]);
+      t.true(before.timerShouldRun);
+      t.false(after.timerShouldRun);
+      t.true(after.enabled);
+      t.equal(after.transitionNotice, notice, date);
+      t.deepEqual(after.finalCodes, ['hk00700']);
+    }
+  });
+
   QUnit.test('普通交易拍没有补播集合', (t) => {
     const [, mid] = run([
       { now: '2026-09-09T14:59:30+08:00', codes: ['sh600519'] },

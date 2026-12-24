@@ -163,28 +163,39 @@ export const chinaFuturesStrategy = Object.freeze({
   }
 });
 
+// Published regular-equity sessions (HKEX CT/075/25, CT/077/26; NYSE hours/calendars).
+// Use exchange-local YYYYMMDD, not the computer's date or the mainland calendar.
+// Unlisted years retain the existing weekday schedule; no network lookup in a voice tick.
+const hkHolidays = new Set([
+  20260101, 20260217, 20260218, 20260219, 20260403, 20260406, 20260407, 20260501, 20260525, 20260619, 20260701, 20261001, 20261019, 20261225,
+  20270101, 20270208, 20270209, 20270326, 20270329, 20270405, 20270513, 20270609, 20270701, 20270916, 20271001, 20271008, 20271227
+]);
+const hkHalfDays = new Set([20260216, 20261224, 20261231, 20270205, 20271224, 20271231]);
+const usHolidays = new Set([
+  20260101, 20260119, 20260216, 20260403, 20260525, 20260619, 20260703, 20260907, 20261126, 20261225,
+  20270101, 20270118, 20270215, 20270326, 20270531, 20270618, 20270705, 20270906, 20271125, 20271224
+]);
+const usHalfDays = new Set([20261127, 20261224, 20271126]);
+
+function hkRegularSession(now = new Date()) {
+  const parts = getBeijingClockParts(now);
+  const key = parts.year * 10000 + parts.month * 100 + parts.day;
+  const dow = new Date(Date.UTC(parts.year, parts.month - 1, parts.day)).getUTCDay();
+  if (dow === 0 || dow === 6 || hkHolidays.has(key)) return 'closed';
+  const min = parts.hour * 60 + parts.minute;
+  if (min < 570) return 'pre-open';
+  if (min < 720) return 'trading';
+  if (hkHalfDays.has(key)) return 'after-close';
+  if (min < 780) return 'lunch';
+  return min < 960 ? 'trading' : 'after-close';
+}
+
 export const hkStockStrategy = Object.freeze({
   assetType: ASSET_TYPES.STOCK_HK,
   isTradingNow(now = new Date()) {
-    const parts = getBeijingClockParts(now);
-    const dateObj = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0, 0));
-    const dow = dateObj.getUTCDay();
-    if (dow === 0 || dow === 6) return false;
-    const min = parts.hour * 60 + parts.minute;
-    return (min >= 9 * 60 + 30 && min < 12 * 60) || (min >= 13 * 60 && min < 16 * 60);
+    return hkRegularSession(now) === 'trading';
   },
-  getSession(now = new Date(), _code) {
-    const parts = getBeijingClockParts(now);
-    const dateObj = new Date(Date.UTC(parts.year, parts.month - 1, parts.day, 12, 0, 0));
-    const dow = dateObj.getUTCDay();
-    if (dow === 0 || dow === 6) return 'closed';
-    const min = parts.hour * 60 + parts.minute;
-    if (min < 9 * 60 + 30) return 'pre-open';
-    if (min < 12 * 60) return 'trading';
-    if (min < 13 * 60) return 'lunch';
-    if (min < 16 * 60) return 'trading';
-    return 'after-close';
-  },
+  getSession: hkRegularSession,
   getIntradaySessionRanges() {
     return [[570, 720], [781, 960]];
   },
@@ -207,15 +218,17 @@ export const usStockStrategy = Object.freeze({
     const dst = isUsDaylightSavingTime(now);
     const parts = getBeijingClockParts(now);
     const min = parts.hour * 60 + parts.minute;
-    const isTradingMin = dst
-      ? (min >= 21 * 60 + 30 || min < 4 * 60)
-      : (min >= 22 * 60 + 30 || min < 5 * 60);
-    if (!isTradingMin) return false;
+    const opens = dst ? 1290 : 1350;
+    const closes = dst ? 240 : 300;
+    if (min < opens && min >= closes) return false;
 
     const usDate = getUsEasternDate(now);
     const [y, m, d] = usDate.split('-').map(Number);
     const dow = new Date(Date.UTC(y, m - 1, d, 12, 0, 0)).getUTCDay();
-    return dow >= 1 && dow <= 5;
+    const key = y * 10000 + m * 100 + d;
+    if (dow === 0 || dow === 6 || usHolidays.has(key)) return false;
+    // 13:00 New York is 01:00 (EDT) or 02:00 (EST) the next Beijing day.
+    return !usHalfDays.has(key) || min >= opens || min < closes - 180;
   },
   getSession(now = new Date()) {
     return this.isTradingNow(now) ? 'trading' : 'closed';

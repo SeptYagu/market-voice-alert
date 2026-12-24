@@ -1,4 +1,4 @@
-import { getMarketSession, getVoiceEligibleCodes, normalizeSmartSchedule } from '../marketSession.js';
+import { getMarketSession, getVoiceEligibleCodes, hkStockStrategy, normalizeSmartSchedule } from '../marketSession.js';
 import { isFutureCode } from '../futures/instrument.js';
 import { getFuturesSession } from '../futures/session.js';
 import { getBeijingDate } from '../time.js';
@@ -17,12 +17,17 @@ export function decideVoiceSchedule({ codes, settings, now, tradingDates = [], p
       settings.manualDisabledDate !== date) enabled = true;
   const allowed = eligibleCodes.length > 0;
   const futureBreak = futures.some(code => getFuturesSession(code, now, tradingDates).sessionStatus === 'break');
-  const pauseReason = allowed || !cfg.enabled ? null
-    : session === 'lunch' || futureBreak ? 'break' : 'closed';
+  // A mainland lunch does not imply that the subscribed HK market will reopen.
+  const lunch = !allowed && cfg.enabled && ((futureBreak && session === 'lunch') || list.some(code => {
+    const type = inferAssetType(code);
+    return type === ASSET_TYPES.STOCK_CN ? session === 'lunch'
+      : type === ASSET_TYPES.STOCK_HK && hkStockStrategy.getSession(now) === 'lunch';
+  }));
+  const pauseReason = allowed || !cfg.enabled ? null : lunch || futureBreak ? 'break' : 'closed';
   let transitionNotice = null;
   const priorSubscriptionStillPresent = previous?.eligibleCodes?.some(code => list.includes(code));
   if (enabled && previous?.timerShouldRun && priorSubscriptionStillPresent && !allowed && cfg.enabled) {
-    if (pauseReason === 'break') transitionNotice = session === 'lunch' ? '中午休市' : '休市';
+    if (pauseReason === 'break') transitionNotice = lunch ? '中午休市' : '休市';
     else if (cfg.autoStopAfterClose) transitionNotice = '已收盘';
   }
   // Stock-only automatic close remains a persisted off switch. Extended-hours assets
