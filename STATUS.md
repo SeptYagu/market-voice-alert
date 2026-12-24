@@ -1,8 +1,8 @@
 # STATUS.md - 项目状态
 
-## 2026-12-24 港美节前智能语音时段（候选，未发布）
+## 2026-12-24 港美节前智能语音时段（完整门禁通过，待发布）
 
-港股半日误播及错误午休提示、美股提前收盘误播：lint、968/968 单测、构建通过，Firefox 离线按钮复现与修复对照已完成；正式 Chromium E2E 环境阻塞，未推送。详见[交接](docs/handoff/2026-12-24-equity-voice-sessions-handoff.md)。
+港股半日误播及错误午休提示、美股提前收盘误播：Firefox 离线按钮复现与修复对照已完成；隔离 GitHub Actions [51537153129](https://github.com/SeptYagu/market-voice-alert/actions/runs/51537153129) 对冻结产品代码完整 CI，lint、968/968 单测、82/82 Chromium E2E、build 全通过。测试分支仅额外含一次性工作流，正式版本不合入该工作流。待主分支发布和公网版本核验。详见[交接](docs/handoff/2026-12-24-equity-voice-sessions-handoff.md)。
 
 ## 2026-12-13 行情数据覆盖与交互复查
 
