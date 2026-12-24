@@ -1,0 +1,55 @@
+name: Isolated calendar verification
+on:
+  push:
+    branches:
+      - dot/test-market-voice-calendar-20261224
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.24.0'
+      - name: Install locked dependencies and Chromium
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/market-voice-chromium
+        run: |
+          node --version
+          npm --version
+          git rev-parse HEAD
+          sha256sum package-lock.json
+          npm ci
+          npx playwright install --with-deps chromium --only-shell
+      - name: Full existing gate with loopback only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(id -u)" != 0
+          mkdir -p "$RUNNER_TEMP/market-voice-home" "$RUNNER_TEMP/market-voice-cache"
+          outer_net="$(readlink /proc/self/ns/net)"
+          sudo unshare --net -- bash -ceu '
+            ip link set lo up
+            test "$(readlink /proc/self/ns/net)" != "$1"
+            test "$(ip -o link show | wc -l)" = 1
+            test -z "$(ip -4 route show default)"
+            test -z "$(ip -6 route show default)"
+            ip -o link show
+            cd "$2"
+            runuser -u "$3" -- env -i \
+              PATH="$4" HOME="$5/market-voice-home" LANG=C.UTF-8 TZ=UTC CI=true \
+              PLAYWRIGHT_BROWSERS_PATH="$5/market-voice-chromium" \
+              MARKET_VOICE_CACHE_ROOT="$5/market-voice-cache" DISABLE_BACKGROUND_JOBS=1 \
+              bash -ceu '"'"'
+                test "$(id -u)" != 0
+                git rev-parse HEAD
+                npm run ci
+              '"'"'
+          ' _ "$outer_net" "$GITHUB_WORKSPACE" "$(id -un)" "$PATH" "$RUNNER_TEMP"
