@@ -3,6 +3,7 @@ import { rm } from 'node:fs/promises';
 import { cachePath, readCache, writeCache } from '../server/cacheStore.js';
 import {
   archiveIntradayDays,
+  isHistoricalSnapshotComplete,
   getCachedIntraday,
   intradayArchiveParts
 } from '../server/intradayService.js';
@@ -115,6 +116,31 @@ QUnit.module('intraday sourcing: Tencent five-day minutes', hooks => {
     assert.deepEqual(written, ['2026-09-02', '2026-09-03', '2026-09-04', '2026-09-07']);
     assert.deepEqual(await archiveIntradayDays('sh600103', days, { now: new Date() }), [],
       'complete archives are not rewritten');
+  });
+
+  QUnit.test('completed HK and US Christmas Eve regular sessions archive and replay without upstream', async assert => {
+    const date = '2026-12-24';
+    const later = new Date('2026-12-26T10:00:00Z');
+    let requests = 0;
+    globalThis.fetch = async () => { requests++; throw new Error('offline'); };
+    for (const [code, first, tail, outside, closeStamp] of [
+      ['hk00700', '2026-12-24 09:31', '2026-12-24 12:00', '2026-12-24 13:01', '2026-12-24T12:00:00+08:00'],
+      ['usAAPL', '2026-12-24 22:31', '2026-12-25 01:59', '2026-12-25 02:01', '2026-12-25T02:00:00+08:00']
+    ]) {
+      const bars = [first, tail, outside].map(t => ({ time: parseBeijingDateTimeToChartSeconds(t), close: 10 }));
+      const day = { date, code, items: bars.slice(0, 2) };
+      const atClose = Date.parse(closeStamp);
+      assert.false(isHistoricalSnapshotComplete(atClose + 299999, date, day, code), 'five-minute cushion remains');
+      assert.true(isHistoricalSnapshotComplete(atClose + 300000, date, day, code));
+      assert.false(isHistoricalSnapshotComplete(+later, date, { ...day, items: [bars[0], { ...bars[1], time: bars[1].time - 600 }] }, code), 'partial tail still rejected');
+      assert.false(isHistoricalSnapshotComplete(+later, date, { ...day, items: bars }, code), 'post-close tail is not evidence of the regular close');
+      assert.deepEqual(await archiveIntradayDays(code, [{ ...day, items: bars }], { now: later }), [date]);
+      const result = await getCachedIntraday({ code, date, now: later });
+      assert.equal(result.source, 'cache'); assert.false(result.stale);
+      assert.deepEqual(result.data.items, day.items, 'out-of-session bar was not archived');
+      assert.deepEqual(await archiveIntradayDays(code, [day], { now: later }), [], 'no duplicate writes');
+    }
+    assert.equal(requests, 0);
   });
 
   QUnit.test('archives written under the old prevClose key are still served', async assert => {
