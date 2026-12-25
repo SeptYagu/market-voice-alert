@@ -144,7 +144,9 @@ async function fetchEastmoneyKlineSource(code, period, signal) {
     for (let attempt = 0; attempt < 2; attempt++) {
       for (const [index, host] of hosts.entries()) {
         const remaining = deadline - performance.now();
-        if (remaining <= 0) break;
+        // The underlying timeout rounds to no less than one millisecond.
+        // A sub-millisecond balance cannot fit another network attempt.
+        if (remaining < 1) break;
         // Give every primary/mirror a slot before retrying any host. Keep the
         // deadline across both rounds and share what is left among this round's hosts.
         const timeoutMs = Math.min(eastmoneyTimings.attemptMs, Math.ceil(remaining / (hosts.length - index)));
