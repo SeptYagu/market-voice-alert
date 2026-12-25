@@ -3,6 +3,7 @@
 本文档归档并索引项目演进过程中产生的所有阶段交接（Handoff）、代码审查与缺陷验证报告。
 
 > **当前最新状态速读**：
+> - **2026-12-25 港美半日历史分时归档（隔离候选）**：[复现及边界](2026-12-25-equity-half-day-archive-handoff.md)。
 > - **2026-12-24 港美半日与假日语音（完整门禁通过）**：[交接](2026-12-24-equity-voice-sessions-handoff.md)；隔离 [CI 51537153129](https://github.com/SeptYagu/market-voice-alert/actions/runs/51537153129) lint、968 单测、82 Chromium 浏览器测试、build 全通过，待正式发布和公网核验。
 > - **2026-12-13 行情覆盖与交互复查**：[修复与验收交接](2026-12-13-data-coverage-followup-handoff.md)：已核对上一轮生产样本，修复当日归档漏重试、看板刷新丢焦点和搜索重复开销；本轮完整 CI 966 单测、82 浏览器测试、lint/build 全通过。
 > - **2026-12-12 行情数据覆盖复核**：[审查、修复及终验](2026-12-12-data-coverage-review-handoff.md)，基线 `59d1c39`，代码终版 `34c7363`；收盘归档、分时昨收、日 K 覆盖与东财熔断已修复，完整 CI 和本机真实行情抽测通过。

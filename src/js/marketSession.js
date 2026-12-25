@@ -177,6 +177,12 @@ const usHolidays = new Set([
 ]);
 const usHalfDays = new Set([20261127, 20261224, 20271126]);
 
+export function isEquityHalfDay(assetType, tradingDate) {
+  const key = Number(String(tradingDate).replaceAll('-', ''));
+  return assetType === ASSET_TYPES.STOCK_HK ? hkHalfDays.has(key)
+    : assetType === ASSET_TYPES.STOCK_US && usHalfDays.has(key);
+}
+
 function hkRegularSession(now = new Date()) {
   const parts = getBeijingClockParts(now);
   const key = parts.year * 10000 + parts.month * 100 + parts.day;
@@ -196,8 +202,9 @@ export const hkStockStrategy = Object.freeze({
     return hkRegularSession(now) === 'trading';
   },
   getSession: hkRegularSession,
-  getIntradaySessionRanges() {
-    return [[570, 720], [781, 960]];
+  getIntradaySessionRanges(_now, _code, tradingDate = '') {
+    return isEquityHalfDay(ASSET_TYPES.STOCK_HK, tradingDate)
+      ? [[570, 720]] : [[570, 720], [781, 960]];
   },
   getTradingDay(now = new Date()) {
     if (typeof now === 'number') {
@@ -233,9 +240,10 @@ export const usStockStrategy = Object.freeze({
   getSession(now = new Date()) {
     return this.isTradingNow(now) ? 'trading' : 'closed';
   },
-  getIntradaySessionRanges(now = new Date()) {
+  getIntradaySessionRanges(now = new Date(), _code, tradingDate = '') {
     const dst = isUsDaylightSavingTime(now);
-    return dst ? [[1290, 1440], [0, 240]] : [[1350, 1440], [0, 300]];
+    const early = isEquityHalfDay(ASSET_TYPES.STOCK_US, tradingDate) ? 180 : 0;
+    return [[dst ? 1290 : 1350, 1440], [0, (dst ? 240 : 300) - early]];
   },
   getTradingDay(now = new Date()) {
     if (typeof now === 'number') {

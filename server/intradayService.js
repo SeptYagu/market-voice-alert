@@ -1,7 +1,7 @@
 import { filterKlineItemsByDate } from '../src/js/kline.js';
 import { chartSecondsToTime, chartTimeToDate, getBeijingDate, shiftCalendarDate } from '../src/js/time.js';
 import { computeVwap } from '../src/js/services/quoteMath.js';
-import { resolveSessionStrategy, isUsDaylightSavingTime } from '../src/js/marketSession.js';
+import { resolveSessionStrategy, isUsDaylightSavingTime, isEquityHalfDay } from '../src/js/marketSession.js';
 import { getOrRefresh, readCache, writeCache } from './cacheStore.js';
 import { getCachedKline } from './klineService.js';
 import {
@@ -35,13 +35,13 @@ export function isHistoricalIntradayDate(dateKey, code, now = new Date()) {
   return /^\d{8}$/.test(dateKey) && dateKey < todayKey;
 }
 
-function isTradingSessionTime(time, code) {
+function isTradingSessionTime(time, code, datedRanges) {
   const hhmm = chartSecondsToTime(time);
   const m = /^(\d{2}):(\d{2})$/.exec(hhmm);
   if (!m) return false;
   const minutes = Number(m[1]) * 60 + Number(m[2]);
-  if (!code) {
-    return SESSION_RANGES.some(([start, end]) => minutes >= start && minutes <= end);
+  if (datedRanges || !code) {
+    return (datedRanges || SESSION_RANGES).some(([start, end]) => minutes >= start && minutes <= end);
   }
   const strategy = resolveSessionStrategy(code);
   const ranges = (strategy && strategy.getIntradaySessionRanges)
@@ -54,6 +54,10 @@ export function filterIntradaySessions(data, selectedDate, code) {
   if (!data || !Array.isArray(data.items)) return data;
   const targetCode = code || data.code;
   const strategy = targetCode ? resolveSessionStrategy(targetCode) : null;
+  // Bars carry Beijing wall-clock seconds, not instants. Use the selected
+  // exchange trading date (including US bars after Beijing midnight).
+  const datedRanges = selectedDate && ['stock_hk', 'stock_us'].includes(strategy?.assetType)
+    ? strategy.getIntradaySessionRanges(new Date(`${selectedDate}T16:00:00Z`), targetCode, selectedDate) : null;
   return {
     ...data,
     items: data.items.filter((it) => {
@@ -64,7 +68,7 @@ export function filterIntradaySessions(data, selectedDate, code) {
           : chartTimeToDate(it.time);
         if (itemTradingDay !== selectedDate) return false;
       }
-      return isTradingSessionTime(it.time, targetCode);
+      return isTradingSessionTime(it.time, targetCode, datedRanges);
     })
   };
 }
@@ -150,7 +154,7 @@ export function isHistoricalSnapshotComplete(generatedAtMs, dateDash, data, code
     const items = data?.items;
     const n = Number(generatedAtMs);
     if (!Array.isArray(items) || items.length < 2 || !Number.isFinite(n) || n <= 0) return false;
-    const ranges = strategy.getIntradaySessionRanges(new Date(`${dateDash}T16:00:00Z`), targetCode);
+    const ranges = strategy.getIntradaySessionRanges(new Date(`${dateDash}T16:00:00Z`), targetCode, dateDash);
     const startMin = ranges[0]?.[0];
     const endMin = ranges.at(-1)?.[1];
     if (!Number.isFinite(startMin) || !Number.isFinite(endMin)) return false;
@@ -166,6 +170,7 @@ export function isHistoricalSnapshotComplete(generatedAtMs, dateDash, data, code
     const lastMin = minutesOf(last);
     if (!Number.isFinite(firstMin) || !Number.isFinite(lastMin) ||
         firstMin < startMin || firstMin > startMin + 15 || lastMin < endMin - 5) return false;
+    if (lastMin > endMin && isEquityHalfDay(assetType, dateDash)) return false;
     const stamp = beijingStamp(n);
     return stamp.date > closeDate || (stamp.date === closeDate && stamp.minutes >= endMin + 5);
   }
