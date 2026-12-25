@@ -495,6 +495,60 @@ QUnit.module('kline sourcing: coverage and force', hooks => {
     assert.ok(klineInternal.getEastmoneyBreakerState().disabledUntil > Date.now(), 'no host answered: breaker open');
   });
 
+  QUnit.test('a sub-millisecond remainder cannot start another Eastmoney attempt', async assert => {
+    const originalNow = performance.now;
+    const originalTimeout = AbortSignal.timeout;
+    // Node's millisecond timeout may fire a fraction of a millisecond early.
+    // Keep the production one-millisecond floor and exercise the residue
+    // deterministically without sleeping or weakening the existing real-timer test.
+    const code = 'sh600312';
+    for (const { attemptMs, budgetMs } of [{ attemptMs: 40, budgetMs: 100 }, { attemptMs: 4000, budgetMs: 6000 }]) {
+      klineInternal.resetEastmoneyBreaker();
+      klineInternal.resetTencentCooldowns();
+      klineInternal.setEastmoneyTimings({ attemptMs, budgetMs });
+      const base = performance.now();
+      let elapsed = 0;
+      const requests = [];
+      let localTimeout = null;
+      const restoreClock = () => {
+        performance.now = originalNow;
+        AbortSignal.timeout = originalTimeout;
+      };
+      try {
+        performance.now = () => base + elapsed;
+        AbortSignal.timeout = (ms) => {
+          const controller = new AbortController();
+          localTimeout = { controller, ms };
+          return controller.signal;
+        };
+        globalThis.fetch = async (raw, { signal } = {}) => {
+          const url = new URL(raw);
+          if (!url.hostname.includes('eastmoney')) {
+            restoreClock();
+            if (url.searchParams.get('param')) return legacyDaily(code, ['2026-09-08']);
+            throw new Error('offline');
+          }
+          const { controller, ms } = localTimeout;
+          requests.push(elapsed);
+          return new Promise((resolve, reject) => {
+            signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+            queueMicrotask(() => {
+              elapsed += ms - 0.49;
+              controller.abort(new DOMException('Fixture timeout', 'TimeoutError'));
+            });
+          });
+        };
+        const result = await klineInternal.fetchKlineNetwork(code, '1d');
+        assert.equal(requests.length, 3, 'all three hosts receive one attempt');
+        assert.ok(requests.every(start => budgetMs - start >= 1), 'never issue a request with less than one millisecond left');
+        assert.equal(result.upstreamSource, 'tencent-legacy');
+        assert.ok(klineInternal.getEastmoneyBreakerState().disabledUntil > Date.now());
+      } finally {
+        restoreClock();
+      }
+    }
+  });
+
   QUnit.test('a hanging primary leaves time to try a healthy mirror', async assert => {
     const hosts = [];
     klineInternal.setEastmoneyTimings({ attemptMs: 70, budgetMs: 110 });
