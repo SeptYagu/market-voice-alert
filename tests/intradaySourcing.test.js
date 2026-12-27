@@ -3,6 +3,7 @@ import { rm } from 'node:fs/promises';
 import { cachePath, readCache, writeCache } from '../server/cacheStore.js';
 import {
   archiveIntradayDays,
+  filterIntradaySessions,
   isHistoricalSnapshotComplete,
   getCachedIntraday,
   intradayArchiveParts
@@ -20,7 +21,9 @@ import {
   requiredDailyDateFromCalendar
 } from '../server/klineService.js';
 import { okEnvelope } from '../server/utils.js';
-import { parseTencentFiveDayMinute } from '../src/js/parser.js';
+import { filterKlineItemsByDate } from '../src/js/kline.js';
+import { usStockStrategy } from '../src/js/marketSession.js';
+import { parseEastmoneyTrends, parseTencentFiveDayMinute } from '../src/js/parser.js';
 import { chartSecondsToTime, chartTimeToDate, parseBeijingDateTimeToChartSeconds } from '../src/js/time.js';
 
 // Real day/query capture (trimmed, dates shifted to 2026-09-02..08).
@@ -47,6 +50,41 @@ function completeDay(dateDash, { preClose = 0, close = 10.5 } = {}) {
     }))
   };
 }
+
+QUnit.module('US equity trading date', () => {
+  QUnit.test('US intraday date filters keep actual closing ticks without inventing missing ones', assert => {
+    const code = 'usAAPL';
+    for (const [date, open, length, nextMidnight] of [
+      ['2026-07-07', '21:30', 391, '2026-07-08T04:00:00Z'],
+      ['2026-12-22', '22:30', 391, '2026-12-23T05:00:00Z'],
+      ['2026-12-24', '22:30', 211, '2026-12-25T05:00:00Z']
+    ]) {
+      const start = parseBeijingDateTimeToChartSeconds(`${date} ${open}`);
+      const row = (time, price) => {
+        const stamp = new Date(time * 1000).toISOString().slice(0, 16).replace('T', ' ');
+        return [stamp, price, price, price, price, 1, price].join(',');
+      };
+      const rows = Array.from({ length }, (_, i) => row(start + 60 * i, i === length - 1 ? 101 : 100));
+      const next = Date.parse(nextMidnight);
+      const nextDay = nextMidnight.slice(0, 10);
+      assert.equal(usStockStrategy.getTradingDay(new Date(next)), nextDay, 'Date input remains an instant');
+      assert.equal(usStockStrategy.getTradingDay(nextMidnight), nextDay, 'ISO input remains an instant');
+      assert.equal(usStockStrategy.getTradingDay(next / 1000 + 8 * 3600 - 60), date, '23:59 New York chart minute');
+      assert.equal(usStockStrategy.getTradingDay(next / 1000 + 8 * 3600), nextDay, '00:00 New York chart minute');
+      for (const source of [rows, rows.slice(0, -1)]) {
+        const raw = { data: { trends: [...source, row(next / 1000 + 8 * 3600, 999)] } };
+        const unfiltered = parseEastmoneyTrends(raw, { code });
+        const expected = unfiltered.items.slice(0, -1);
+        const byParser = parseEastmoneyTrends(raw, { code, date }).items;
+        const byServer = filterIntradaySessions(unfiltered, date, code).items;
+        const byChart = filterKlineItemsByDate(unfiltered.items, date, code);
+        for (const result of [byParser, byServer, byChart]) {
+          assert.deepEqual(result, expected, `${date}: exactly the ${source.length} real input points for the session`);
+        }
+      }
+    }
+  });
+});
 
 QUnit.module('intraday sourcing: Tencent five-day minutes', hooks => {
   let original;
