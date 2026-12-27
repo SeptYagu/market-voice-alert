@@ -247,7 +247,8 @@ export const usStockStrategy = Object.freeze({
   },
   getTradingDay(now = new Date()) {
     if (typeof now === 'number') {
-      return getUsEasternDate(new Date(now * 1000));
+      // Chart seconds encode Beijing wall time as UTC; undo the encoding before finding the New York date.
+      return getUsEasternDate(new Date((now - 8 * 3600) * 1000));
     }
     const dateObj = (typeof now === 'string') ? new Date(now) : now;
     return getUsEasternDate(dateObj);
