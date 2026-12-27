@@ -39,7 +39,9 @@ export function createVoiceController({ getSettings, saveSettings, getCodes, get
     const dedupe = !manual && !full && !isAuctionGuaranteedWindow && settings.skipUnchanged !== false;
     for (const code of codes) {
       const quote = getQuotes().get(code);
-      if (!quote) continue;
+      // Manual test playback is explicitly requested; automatic current-market
+      // and final snapshots must never announce an unavailable quote as live.
+      if (!quote || (!manual && quote.stale === true)) continue;
       // The full formatter is required when dedup is off: the delta variant needs a
       // changed price/percent and would stay silent for a name-only field selection.
       let result;
@@ -62,7 +64,12 @@ export function createVoiceController({ getSettings, saveSettings, getCodes, get
           memory.set(code, { ...memory.get(code), ...result.spoken });
         }
       };
-      speech.speak(result.text, { volume: volume(), code, onSpoken });
+      // A queued announcement may wait behind other speech while a refresh fails.
+      const canSpeak = manual ? undefined : () => {
+        const current = getQuotes().get(code);
+        return !!current && current.stale !== true;
+      };
+      speech.speak(result.text, { volume: volume(), code, onSpoken, canSpeak });
       if (seedsMemoryWithoutPlayback && result.spoken) {
         memory.set(code, { ...memory.get(code), ...result.spoken });
       }
