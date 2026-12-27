@@ -27,6 +27,51 @@ test.describe('监控页', () => {
     await expect(page.locator('tr[data-code="sh688981"]')).toBeVisible();
   });
 
+  test('备源缺价或全源异常不覆盖现价，原位标记并恢复', async ({ page }) => {
+    let price = 1080;
+    let outage = false;
+    await page.unroute('**/api/tencent**');
+    await page.unroute('**/api/eastmoney/qt/**');
+    await page.route('**/api/tencent**', route => route.fulfill({ status: outage ? 502 : 200, body: '' }));
+    await page.route('**/api/eastmoney/qt/**', route => {
+      if (outage) return route.fulfill({ status: 502, body: 'synthetic source outage' });
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ data: { f43: price, f57: '600519', f58: 'fixture', f60: 1000, f107: 1 } })
+      });
+    });
+    await page.goto('http://127.0.0.1:5173/');
+    await page.fill('#code-input', 'sh600519');
+    await page.press('#code-input', 'Enter');
+    const row = page.locator('tr[data-code="sh600519"]');
+    const cell = row.locator('[data-field="price"]');
+    await expect(cell).toHaveText('10.80');
+    const mounted = await row.elementHandle();
+    const refresh = page.getByRole('button', { name: /立即刷新/ });
+    await expect(refresh).toHaveCount(1);
+    price = '-';
+    await refresh.click();
+    await expect(row).toHaveAttribute('data-stale', 'true');
+    await expect(cell).toHaveText('10.80');
+    await expect(cell).toHaveAttribute('title', /未刷新/);
+    expect(await row.evaluate((el, original) => el === original, mounted)).toBe(true);
+    price = 1090;
+    await refresh.click();
+    await expect(cell).toHaveText('10.90');
+    await expect(row).not.toHaveAttribute('data-stale', 'true');
+    outage = true;
+    await refresh.click();
+    await expect(row).toHaveAttribute('data-stale', 'true');
+    await expect(cell).toHaveText('10.90');
+    outage = false;
+    price = 1100;
+    await refresh.click();
+    await expect(cell).toHaveText('11.00');
+    await expect(row).not.toHaveAttribute('data-stale', 'true');
+    expect(await row.evaluate((el, original) => el === original, mounted)).toBe(true);
+    await mounted.dispose();
+  });
+
   test('删除按钮移除一行', async ({ page }) => {
     await page.goto('http://127.0.0.1:5173/');
     await page.fill('#code-input', 'sh600519');

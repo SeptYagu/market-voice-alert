@@ -9,6 +9,8 @@ import {
 import { PERIODS, PERIOD_LABELS } from '../kline.js';
 import { isFutureCode } from '../futures/instrument.js';
 
+const STALE_QUOTE_TITLE = '该行情本轮未刷新成功，显示的是上一次有效报价';
+
 function el(tag, attrs, ...children) {
   const node = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -100,7 +102,6 @@ export function renderRow(code, isActive, options = {}) {
   // The row keeps its last successful price when a refresh fails; mark it so an old
   // quote cannot pass for a fresh one.
   const stale = q.stale === true;
-  const staleTitle = '该行情本轮未刷新成功，显示的是上一次有效报价';
 
   return el(
     'tr',
@@ -108,7 +109,7 @@ export function renderRow(code, isActive, options = {}) {
       'data-code': code,
       'data-stale': stale ? 'true' : null,
       class: [isActive ? 'active' : null, stale ? 'stale' : null].filter(Boolean).join(' ') || null,
-      title: stale ? staleTitle : (isActive ? '点击关闭 K 线' : '点击查看 K 线'),
+      title: stale ? STALE_QUOTE_TITLE : (isActive ? '点击关闭 K 线' : '点击查看 K 线'),
       role: 'button',
       tabindex: '0',
       'aria-expanded': isActive ? 'true' : 'false',
@@ -127,7 +128,7 @@ export function renderRow(code, isActive, options = {}) {
     el('td', { class: 'col-sub', 'data-field': 'sub' }, subCheckbox),
     el('td', { class: 'code', 'data-field': 'code' }, displayCode),
     el('td', { class: 'name', 'data-field': 'name' }, q.name || '...'),
-    el('td', { class: `num ${dir}`, 'data-field': 'price', title: stale ? staleTitle : null },
+    el('td', { class: `num ${dir}`, 'data-field': 'price', title: stale ? STALE_QUOTE_TITLE : null },
       formatNumber(q.price, priceDecimals)),
     el('td', { class: `num ${dir}`, 'data-field': 'percent' }, formatPercent(q.changePercent)),
     el('td', { class: 'num', 'data-field': 'open' }, formatPriceWithPercent(q.open, q.openChangePercent)),
@@ -337,6 +338,11 @@ export function updateRowQuoteCells(code, quote) {
   if (!q) return;
   const allCells = row.querySelectorAll('td');
   if (allCells.length < 9) return;
+  const stale = q.stale === true;
+  row.classList.toggle('stale', stale);
+  if (stale) row.setAttribute('data-stale', 'true');
+  else row.removeAttribute('data-stale');
+  row.title = stale ? STALE_QUOTE_TITLE : (row.classList.contains('active') ? '点击关闭 K 线' : '点击查看 K 线');
   const dir = priceDirection(Number(q.changePercent));
   const isFuture = q.type === 'future' || q.type === 'futures_global' || isFutureCode(code);
   const priceDecimals = Number.isInteger(q.priceDecimals) && q.priceDecimals >= 0
@@ -352,6 +358,8 @@ export function updateRowQuoteCells(code, quote) {
   if (priceCell) {
     priceCell.textContent = formatNumber(q.price, priceDecimals);
     priceCell.className = `num ${dir}`;
+    if (stale) priceCell.title = STALE_QUOTE_TITLE;
+    else priceCell.removeAttribute('title');
   }
 
   const percentCell = getCell('percent', 5);

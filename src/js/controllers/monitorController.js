@@ -23,6 +23,13 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
     for (const item of state.momentum?.items || []) if (item?.code) codes.add(item.code);
     return [...codes];
   }
+  function markFailed(state, codes, currentCodes = new Set(getRefreshCodes())) {
+    state.failedCodes = codes.filter(code => currentCodes.has(code));
+    for (const code of state.failedCodes) {
+      const old = state.quotes.get(code);
+      if (old) state.quotes.set(code, { ...old, stale: true });
+    }
+  }
   async function refresh({ forced = true } = {}) {
     if (inFlight && !forced) return;
     const codes = getRefreshCodes();
@@ -33,8 +40,10 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
     state.loading = true;
     state.error = null;
     onStatus();
+    let received = false;
     try {
       const res = await fetchQuotes(codes, { signal: token.signal });
+      received = true;
       if (!scope.isCurrent(token)) return;
       const quotes = (res && res.quotes) || [];
       const failedCodes = (res && res.failedCodes) || [];
@@ -47,14 +56,8 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
           state.quotes.set(quote.code, quote);
         }
       }
-      for (const failCode of failedCodes) {
-        if (state.quotes.has(failCode)) {
-          const old = state.quotes.get(failCode);
-          state.quotes.set(failCode, { ...old, stale: true });
-        }
-      }
       if (quotes.length || failedCodes.length) {
-        state.failedCodes = failedCodes;
+        markFailed(state, failedCodes, currentCodes);
         // "更新于" must mean "every requested code is current". A partial batch keeps
         // the previous success time and the missing rows stay flagged as stale, so an
         // old price can never masquerade as a fresh one.
@@ -63,7 +66,10 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
         onQuotes();
       }
     } catch (error) {
-      if (scope.isCurrent(token) && error.name !== 'AbortError') state.error = error.message || String(error);
+      if (scope.isCurrent(token) && error.name !== 'AbortError') {
+        state.error = error.message || String(error);
+        if (!received) markFailed(state, codes);
+      }
     } finally {
       if (scope.isCurrent(token)) {
         inFlight = false;
