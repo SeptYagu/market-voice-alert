@@ -240,7 +240,11 @@ export function parseTencent(text) {
 export function parseEastmoney(json) {
   if (!json || typeof json !== 'object' || !json.data) return null;
   const d = json.data;
-  if (d.f43 === undefined || d.f43 === null || !d.f57) return null;
+  // A missing current price is not a zero-price trade. Let the caller report
+  // this instrument as missing rather than replacing its last effective quote.
+  const rawPrice = d.f43;
+  if (!d.f57 || !(typeof rawPrice === 'number' || (typeof rawPrice === 'string' && rawPrice.trim())) ||
+      !Number.isFinite(Number(rawPrice))) return null;
 
   const rawSymbol = String(d.f57).trim();
   // 市场号回显字段为 f107（f116 为总市值，切勿混淆）

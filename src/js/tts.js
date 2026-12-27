@@ -55,8 +55,11 @@ function _pump() {
   if (!synth || !_queue.length) return;
 
   const now = Date.now();
-  while (_queue.length && _queue[0].expiresAt && _queue[0].expiresAt <= now) {
-    _notify(_queue.shift(), 'expired');
+  while (_queue.length) {
+    const next = _queue[0];
+    if (next.expiresAt && next.expiresAt <= now) _notify(_queue.shift(), 'expired');
+    else if (next.canSpeak && !next.canSpeak()) _notify(_queue.shift(), 'invalidated');
+    else break;
   }
   if (!_queue.length) return;
 
@@ -119,6 +122,7 @@ export function speak(text, userOpts = {}) {
   if (userOpts.expiresAt) utterance.expiresAt = userOpts.expiresAt;
   else if (userOpts.ttlMs) utterance.expiresAt = Date.now() + userOpts.ttlMs;
   if (typeof userOpts.onSpoken === 'function') utterance.onSpoken = userOpts.onSpoken;
+  if (typeof userOpts.canSpeak === 'function') utterance.canSpeak = userOpts.canSpeak;
 
   if (userOpts.code) {
     const existingIndex = _queue.findIndex((u, idx) => idx > 0 && u.code === userOpts.code);
