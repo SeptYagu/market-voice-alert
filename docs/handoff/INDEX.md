@@ -1,5 +1,7 @@
 # 交接文档索引 (Handoff Index)
 
+- [2026-12-28 日K禁止跨交易日旧报价覆盖](2026-12-28-daily-quote-date-handoff.md)
+
 - [2026-12-28 东财备源沪深同号与语音回归](2026-12-28-exchange-identity-handoff.md)
 
 本文档归档并索引项目演进过程中产生的所有阶段交接（Handoff）、代码审查与缺陷验证报告。

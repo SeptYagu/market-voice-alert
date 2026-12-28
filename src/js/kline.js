@@ -492,7 +492,7 @@ export function applyLiveQuoteToKline(items, quote, period, code, now = new Date
   // OHLCV quotes describe a whole trading day, not an individual minute bar.
   // Across sources and sessions the bar timestamp may label its start or end;
   // keep the authoritative period data instead of assigning a snapshot to it.
-  if (isMinutePeriod(period)) return items;
+  if (isMinutePeriod(period) || quote.stale === true) return items;
   const price = _positiveNumber(quote.price);
   if (!price) return items;
 
@@ -502,6 +502,9 @@ export function applyLiveQuoteToKline(items, quote, period, code, now = new Date
     ? `${quote.quoteDate.slice(0, 4)}-${quote.quoteDate.slice(4, 6)}-${quote.quoteDate.slice(6, 8)}`
     : null);
   const targetDate = rawTargetDate ? (chartTimeToDate(rawTargetDate) || rawTargetDate) : null;
+  // An older trading day's OHLCV cannot update a newer daily candle.
+  // Weekly/monthly bars have different date-label semantics.
+  if (period === '1d' && lastDate && targetDate && targetDate < lastDate) return items;
 
   const quoteHigh = _positiveNumber(quote.high);
   const quoteLow = _positiveNumber(quote.low);
@@ -538,7 +541,6 @@ export function applyLiveQuoteToKline(items, quote, period, code, now = new Date
           }
           return items;
         }
-        if (lastDate && targetDate && lastDate > targetDate) return items;
         if (lastDate && targetDate && lastDate === targetDate) {
           if (targetDate === todayBeijing) {
             const updated = {
