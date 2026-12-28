@@ -279,7 +279,14 @@ export function parseEastmoney(json) {
   } else {
     qtDivisor = 100;
     const rawLower = rawSymbol.toLowerCase();
-    fullCode = normalizeCode(rawLower) || ((marketId === 1 ? 'sh' : 'sz') + rawLower);
+    // Provider market 1 is Shanghai even for 000001 and 900-series symbols.
+    // Market 0 is shared by Shenzhen and Beijing; only there use the BJ ranges.
+    if (marketId === 0 || marketId === 1) {
+      if (!/^\d{6}$/.test(rawLower)) return null;
+      fullCode = (marketId === 1 ? 'sh' : (/^[489]/.test(rawLower) ? 'bj' : 'sz')) + rawLower;
+    } else {
+      fullCode = normalizeCode(rawLower) || ('sz' + rawLower);
+    }
     name = d.f58 || fullCode;
     type = 'stock';
     decimals = 2;
