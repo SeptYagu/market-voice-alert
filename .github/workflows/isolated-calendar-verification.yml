@@ -51,5 +51,6 @@ jobs:
                 test "$(id -u)" != 0
                 git rev-parse HEAD
                 npm run ci
+                sha256sum dist/assets/index-*.js
               '"'"'
           ' _ "$outer_net" "$GITHUB_WORKSPACE" "$(id -un)" "$PATH" "$RUNNER_TEMP"

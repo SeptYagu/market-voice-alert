@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>运行日志 · 股票期货监控助手</title>
+  <script>
+    try {
+      const theme = localStorage.getItem('app_theme') || localStorage.getItem('theme');
+      document.documentElement.dataset.theme = theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'warm');
+    } catch (e) {}
+  </script>
+  <link rel="stylesheet" href="/src/style.css">
+  <script defer src="/logs.js"></script>
+</head>
+<body class="logs-page">
+  <main>
+  <header class="app-header">
+    <h1>运行日志</h1>
+    <nav class="app-nav" aria-label="主导航">
+      <a class="nav-link" href="/#/">返回监控</a>
+      <a class="nav-link" href="/#/limit-up">涨停看板</a>
+    </nav>
+  </header>
+  <section class="panel logs-panel" aria-label="诊断摘要">
+  <p>集中查看服务器、上游数据源及浏览器上报的异常。保留最近 7 天、最多 500 组记录；相邻相同错误在一分钟内合并计数。</p>
+  <details class="logs-notes"><summary>记录范围与隐私说明</summary><p>公开诊断摘要不包含原始报错文本、堆栈、查询参数或身份信息。浏览器记录来自未认证客户端，仅作线索。Nginx、操作系统和独立 AKTools 进程的内部日志不在此页；其接口故障可在上游记录中查看。突然崩溃可能丢失最后 5 秒记录。</p></details>
+  <div class="controls">
+    <label>来源 <select id="source"><option value="">全部来源</option><option value="server">服务器</option><option value="upstream">上游数据源</option><option value="browser">浏览器（客户端上报）</option></select></label>
+    <label>级别 <select id="level"><option value="">全部级别</option><option value="error">错误</option><option value="warning">警告</option><option value="info">信息</option></select></label>
+    <label>筛选 <input id="search" type="search" placeholder="接口、状态码或类别"></label>
+    <button class="btn-primary" id="refresh">刷新</button><button id="export">导出诊断 JSON</button>
+    <label><input id="auto" type="checkbox" checked>每 10 秒刷新</label>
+  </div>
+  <p id="status" role="status">正在读取日志…</p>
+  <p class="scroll-hint">左右滑动查看所有字段。</p>
+  <div class="table-wrap" role="region" aria-label="可横向滚动的运行日志" tabindex="0"><table aria-label="运行日志条目"><thead><tr><th>最近时间</th><th>来源</th><th>级别</th><th>类别</th><th>接口 / 位置</th><th>HTTP</th><th>次数</th></tr></thead><tbody id="entries"></tbody></table></div>
+  </section>
+  </main>
+</body>
+</html>

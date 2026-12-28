@@ -1,3 +1,6 @@
+import { el, icon, chartTrigger, checkTarget, rememberFocus } from './views/ui.js';
+import { renderHeaderView } from './views/headerView.js';
+import { getCurrentTheme } from './theme.js';
 // 涨停看板视图。纯渲染：传入 root + state + callbacks，输出 DOM 树。
 import {
   formatNumber,
@@ -62,30 +65,9 @@ function buildIntradayStatusParts(inst) {
   return parts;
 }
 
-function el(tag, attrs, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'on' && typeof v === 'object') {
-      for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
-    } else if (k === 'checked' && v) {
-      node.checked = true;
-    } else if (k === 'disabled' && v) {
-      node.disabled = true;
-    } else {
-      node.setAttribute(k, v);
-    }
-  }
-  for (const c of children) {
-    if (c === null || c === undefined || c === false) continue;
-    node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-  }
-  return node;
-}
 
 function buildRefreshSelect(onChange) {
-  return el('select', { id: 'limit-up-refresh', on: { change: e => onChange(Number(e.target.value)) } },
+  return el('select', { id: 'limit-up-refresh', 'aria-label': '看板刷新间隔', on: { change: e => onChange(Number(e.target.value)) } },
     ...LIMIT_UP_REFRESH_OPTIONS.map(opt => el('option', { value: opt.value }, opt.label)));
 }
 
@@ -100,22 +82,14 @@ function buildSortHeader(label, sortKey, group, ctx, cls = '') {
     {
       class: `${cls} lu-sortable${active ? ' active' : ''}`.trim(),
       title: `按${label}排序`,
-      role: 'button',
-      tabindex: '0',
       'aria-sort': ariaSort,
       on: {
         click: () => {
           if (typeof ctx.cb.sortGroup === 'function') ctx.cb.sortGroup(group.key, sortKey);
-        },
-        keydown: (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            if (typeof ctx.cb.sortGroup === 'function') ctx.cb.sortGroup(group.key, sortKey);
-          }
         }
       }
     },
-    label + suffix
+    el('button', { type: 'button', 'data-focus-key': 'sort-' + group.key + '-' + sortKey }, label + suffix)
   );
 }
 
@@ -130,7 +104,7 @@ function buildRow(item, ctx) {
 
   const cb = el('input', {
     type: 'checkbox',
-    'data-row-code': item.code,
+    'data-row-code': item.code, 'data-focus-key': 'check-' + item.code,
     checked: !!isChecked,
     on: {
       click: (e) => { e.stopPropagation(); },
@@ -144,6 +118,7 @@ function buildRow(item, ctx) {
   const pinBtn = el(
     'button',
     {
+      'data-focus-key': 'pin-' + item.code,
       class: 'pin-btn' + (isPinned ? ' active' : ''),
       title: isPinned ? '取消固定' : '固定',
       'aria-label': isPinned ? `取消固定 ${item.name || item.code}` : `固定 ${item.name || item.code}`,
@@ -162,9 +137,6 @@ function buildRow(item, ctx) {
     {
       class: rowClasses.join(' '),
       'data-code': item.code,
-      role: 'button',
-      tabindex: '0',
-      'aria-expanded': isActive ? 'true' : 'false',
       on: {
         click: (e) => {
           const target = e && e.target;
@@ -172,22 +144,10 @@ function buildRow(item, ctx) {
           if (target && target.tagName === 'BUTTON') return;
           if (target && target.closest && (target.closest('.lu-check') || target.closest('.lu-pin'))) return;
           if (typeof ctx.cb.openKline === 'function') ctx.cb.openKline(item.code);
-        },
-        keydown: (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            const target = e && e.target;
-            if (target && target.tagName === 'INPUT') return;
-            if (target && target.tagName === 'BUTTON') return;
-            if (target && target.closest && (target.closest('.lu-check') || target.closest('.lu-pin'))) return;
-            e.preventDefault();
-            if (typeof ctx.cb.openKline === 'function') ctx.cb.openKline(item.code);
-          }
         }
       }
     },
-    el('td', { class: 'lu-check', 'data-field': 'check' }, cb),
-    el('td', { class: 'lu-pin', 'data-field': 'pin' }, pinBtn),
-    el('td', { class: 'lu-code', 'data-field': 'code' }, item.code),
+    el('td', { class: 'lu-check', 'data-field': 'check' }, checkTarget(cb, '选择 ' + item.code)),
     el(
       'td',
       { class: 'lu-name', 'data-field': 'name' },
@@ -197,6 +157,9 @@ function buildRow(item, ctx) {
     el('td', { class: 'lu-count num', 'data-field': 'count' }, `${item.limitUpCount || 0} 板`),
     el('td', { class: 'lu-price num', 'data-field': 'price' }, formatNumber(item.price)),
     el('td', { class: `lu-pct num ${direction}`, 'data-field': 'percent' }, formatPercent(item.changePercent)),
+    el('td', { class: 'lu-code', 'data-field': 'code' },
+      chartTrigger(item.code, item.code, isActive, code => ctx.cb.openKline?.(code))),
+    el('td', { class: 'lu-pin', 'data-field': 'pin' }, pinBtn),
     el('td', { class: 'lu-open num', 'data-field': 'open' }, formatOpenPrice(item.open)),
     el('td', { class: 'lu-ratio num', 'data-field': 'ratio' }, formatNumber(item.volumeRatio)),
     el('td', { class: 'lu-amount num', 'data-field': 'amount' }, formatAmount(item.amount)),
@@ -215,7 +178,7 @@ function buildInlineChartRow(item, ctx) {
       'button',
       {
         class: 'lu-period-tab' + (p === period ? ' active' : ''),
-        'data-period': p,
+        'data-period': p, 'aria-pressed': String(p === period),
         on: { click: () => { if (typeof ctx.cb.changeKlinePeriod === 'function') ctx.cb.changeKlinePeriod(p, item.code); } }
       },
       PERIOD_LABELS[p]
@@ -224,11 +187,11 @@ function buildInlineChartRow(item, ctx) {
   const closeBtn = el(
     'button',
     {
-      class: 'lu-chart-close',
+      class: 'lu-chart-close', 'data-focus-key': 'chart-' + item.code,
       title: '关闭',
       on: { click: () => { if (typeof ctx.cb.closeKline === 'function') ctx.cb.closeKline(item.code); } }
     },
-    '× 关闭'
+    icon('close'), '关闭'
   );
   // Phase 8: 重新加载数据按钮 (跳过 localStorage/in-memory 缓存, 强制从网络拉)
   const reloadBtn = el(
@@ -239,7 +202,7 @@ function buildInlineChartRow(item, ctx) {
       title: '跳过缓存，从网络强制重新拉取',
       on: { click: () => { if (typeof ctx.cb.reloadKline === 'function') ctx.cb.reloadKline(item.code); } }
     },
-    '🔄 重新加载'
+    icon('refresh'), '重新加载'
   );
   const title = el(
     'div',
@@ -273,7 +236,7 @@ function buildInlineChartRow(item, ctx) {
   const split = el(
     'div',
     { class: 'chart-split lu-chart-split' },
-    el('section', { class: 'chart-pane chart-pane-intraday' },
+    el('section', { class: 'chart-pane chart-pane-intraday', 'aria-label': (item.name || item.code) + ' 分时图' },
       el(
         'div',
         { class: 'chart-pane-title' },
@@ -284,40 +247,41 @@ function buildInlineChartRow(item, ctx) {
       intradayStatus,
       intradayHost
     ),
-    el('section', { class: 'chart-pane chart-pane-kline' },
+    el('section', { class: 'chart-pane chart-pane-kline', 'aria-label': (item.name || item.code) + ' K线图' },
       el('div', { class: 'chart-pane-title' }, 'K线图'),
       status,
       host
     )
   );
-  const td = el('td', { colspan: String(LU_TABLE_COLSPAN), class: 'lu-chart-td' }, header, split);
+  const td = el('td', { colspan: String(LU_TABLE_COLSPAN), class: 'lu-chart-td' },
+    el('div', { class: 'lu-chart-content' }, header, split));
   return el('tr', { class: 'lu-chart-row', 'data-chart-for': item.code }, td);
 }
 
 function buildGroup(g, ctx, emptyRows = false) {
-  const section = el('section', { class: 'lu-group', 'data-group': g.key });
+  const section = el('section', { class: 'lu-group panel', 'data-group': g.key });
   const head = el(
     'header',
     { class: 'lu-group-header' },
-    el('span', { class: 'lu-group-title' }, g.label),
+    el('h3', { class: 'lu-group-title' }, g.label),
     el('span', { class: 'lu-group-count' }, `${g.items.length} 只`)
   );
   section.appendChild(head);
   if (g.items.length) {
-    const table = el('table', { class: 'lu-table' });
+    const table = el('table', { class: 'lu-table', 'aria-label': g.label });
     const thead = el(
       'thead',
       {},
       el(
         'tr',
         {},
-        el('th', { class: 'lu-check' }, ''),
-        el('th', { class: 'lu-pin' }, '固定'),
-        el('th', { class: 'lu-code' }, '代码'),
+        el('th', { class: 'lu-check' }, '选'),
         el('th', { class: 'lu-name' }, '名称'),
         buildSortHeader(SORT_LABELS.count, 'count', g, ctx, 'lu-count num'),
         buildSortHeader(SORT_LABELS.price, 'price', g, ctx, 'lu-price num'),
         buildSortHeader(SORT_LABELS.pct, 'pct', g, ctx, 'lu-pct num'),
+        el('th', { class: 'lu-code' }, '代码'),
+        el('th', { class: 'lu-pin' }, '固定'),
         buildSortHeader(SORT_LABELS.open, 'open', g, ctx, 'lu-open num'),
         buildSortHeader(SORT_LABELS.volumeRatio, 'volumeRatio', g, ctx, 'lu-ratio num'),
         buildSortHeader(SORT_LABELS.amount, 'amount', g, ctx, 'lu-amount num'),
@@ -335,7 +299,7 @@ function buildGroup(g, ctx, emptyRows = false) {
       }
     }
     table.appendChild(tbody);
-    section.appendChild(el('div', { class: 'lu-group-body' }, table));
+    section.appendChild(el('div', { class: 'lu-group-body', role: 'region', 'aria-label': g.label + '，可横向滚动', tabindex: '0' }, table));
   }
   return section;
 }
@@ -347,6 +311,7 @@ function setText(node, text) {
 export function patchLimitUpStatus(status, state) {
   if (!status) return;
   const parts = [formatLimitUpCounts(state.groups)];
+  if (state.selectedDate) parts.push(state.selectedDate);
   if (state.loading) parts.push('加载中...');
   if (state.error) parts.push(`错误: ${state.error}`);
   const cacheAge = formatCacheAge(state.generatedAt, state.stale);
@@ -357,6 +322,7 @@ export function patchLimitUpStatus(status, state) {
   } else if (state.lastUpdate) {
     parts.push(`更新于 ${state.lastUpdate.toLocaleTimeString()}`);
   }
+  status.classList.toggle('has-warning', !!(state.error || state.stale || state.consecutiveEmptyFetches));
   setText(status, parts.join(' · '));
 }
 
@@ -381,11 +347,11 @@ function buildToolbar(ctx) {
   const prev = el('button', {
     class: 'lu-date-shift', id: 'lu-date-prev', title: '前一个交易日',
     on: { click: () => { if (previousDate) changeDate(previousDate); } }
-  }, '‹ 前一天');
+  }, '前一天');
   const next = el('button', {
     class: 'lu-date-shift', id: 'lu-date-next', title: '后一个交易日',
     on: { click: () => { if (!next.disabled) changeDate(nextDate); } }
-  }, '后一天 ›');
+  }, '后一天');
   const today = el('button', {
     class: 'lu-date-today', id: 'lu-date-today', title: '回到今天',
     on: { click: () => changeDate(latestDate) }
@@ -393,25 +359,30 @@ function buildToolbar(ctx) {
   const refresh = buildRefreshSelect(ms => call('onRefreshChange', ms));
   const counter = el('span', { class: 'lu-selected-count', id: 'lu-selected-count' });
   const add = el('button', {
-    id: 'lu-add-selected', on: { click: () => call('addSelectedAndNavigate', [...ctx.selectedCodes]) }
-  }, '➕ 添加选中');
-  const selectLink = (id, label, handler) => el('a', {
-    href: '#', class: 'lu-select-link', id,
-    on: { click: e => { e.preventDefault(); call(handler); } }
+    id: 'lu-add-selected', class: 'btn-primary', on: { click: () => call('addSelectedAndNavigate', [...ctx.selectedCodes]) }
+  }, icon('plus'), '添加选中');
+  const selectLink = (id, label, handler) => el('button', {
+    class: 'lu-select-link btn-plain', id, on: { click: () => call(handler) }
   }, label);
   const toggle = el('button', {
     id: 'lu-auto-refresh-toggle', on: { click: () => call('toggleAutoRefresh', !autoEnabled) }
   });
-  const hint = el('span', { class: 'lu-hint' });
-  const node = el('section', { class: 'toolbar lu-toolbar' },
+  const hint = el('span', { class: 'lu-hint status-bar', id: 'lu-status' });
+  const node = el('section', { class: 'panel toolbar lu-toolbar', 'aria-labelledby': 'lu-title' },
+    el('div', { class: 'section-heading' },
+      el('h2', { id: 'lu-title' }, icon('list'), '涨停看板'), hint
+    ),
     el('div', { class: 'lu-toolbar-row' },
-      el('label', { class: 'lu-inline' }, el('span', { class: 'lu-inline-label' }, '日期:'),
+      el('div', { class: 'lu-inline' }, el('label', { class: 'lu-inline-label', for: 'lu-date' }, '日期'),
         el('div', { class: 'lu-date-wrap' }, prev, date, next, today)),
-      el('label', { class: 'lu-inline' }, el('span', { class: 'lu-inline-label' }, '刷新:'), refresh),
+      el('div', { class: 'refresh-actions' },
+        el('button', { on: { click: () => call('fetchList') } }, icon('refresh'), '立即刷新'), refresh, toggle),
       el('div', { class: 'lu-select-wrap' },
-        selectLink('lu-select-all', '全选', 'selectAll'), el('span', { class: 'lu-sep' }, '/'),
-        selectLink('lu-select-none', '取消全选', 'selectNone'), counter, add),
-      el('button', { on: { click: () => call('fetchList') } }, '⟳ 立即刷新'), toggle, hint));
+        selectLink('lu-select-all', '全选', 'selectAll'),
+        selectLink('lu-select-none', '取消全选', 'selectNone'), counter, add)
+    ),
+    el('p', { class: 'scroll-hint' }, '左右滑动查看更多行情，点击列名排序。')
+  );
 
   function update(state) {
     latestDate = state.latestTradingDate || getBeijingDate();
@@ -433,9 +404,10 @@ function buildToolbar(ctx) {
     setText(counter, `${count} 已选`);
     autoEnabled = isAutoRefreshEnabled(state);
     toggle.classList.toggle('btn-ctl-active', autoEnabled);
+    toggle.setAttribute('aria-pressed', String(autoEnabled));
     toggle.title = autoRefreshButtonTitle(state);
     setText(toggle, autoRefreshButtonText(state));
-    setText(hint, `${formatLimitUpCounts(state.groups)}${state.selectedDate ? `（${state.selectedDate}）` : ''}`);
+    patchLimitUpStatus(hint, state);
   }
   return { node, update };
 }
@@ -446,21 +418,6 @@ const LU_TABLE_COLSPAN = 13;
 export function shiftDateString(yyyymmdd, deltaDays) {
   const base = yyyymmdd || getBeijingDate();
   return shiftCalendarDate(base, deltaDays);
-}
-
-function buildHeader() {
-  return el(
-    'header',
-    { class: 'app-header' },
-    el('h1', {}, '股票期货监控助手 v2'),
-    el(
-      'nav',
-      { class: 'app-nav', id: 'app-nav' },
-      el('a', { href: '#/', class: 'nav-link' }, '监控'),
-      el('a', { href: '#/limit-up', class: 'nav-link active' }, '涨停看板'),
-      el('a', { href: '/logs.html', class: 'nav-link' }, '运行日志')
-    )
-  );
 }
 
 export function getLimitUpViewGroups(state) {
@@ -522,7 +479,7 @@ export function patchRow(row, item, ctx) {
   const pinned = ctx.pinnedCodes && ctx.pinnedCodes.has(item.code);
   row.classList.toggle('lu-active', active);
   row.classList.toggle('lu-pinned-row', pinned);
-  row.setAttribute('aria-expanded', String(active));
+  row.querySelector('.chart-trigger')?.setAttribute('aria-expanded', String(!!active));
   const checkInput = row.querySelector('input[data-row-code]');
   if (checkInput) checkInput.checked = !!(ctx.selectedCodes && ctx.selectedCodes.has(item.code));
   const pin = row.querySelector('.pin-btn');
@@ -611,6 +568,7 @@ function reconcileGroups(index, state) {
       section.querySelector('thead').replaceWith(header);
     }
     section.dataset.sort = sortKey;
+    section.classList.toggle('lu-empty', !g.items.length);
     section.querySelector('.lu-group-title').textContent = g.label;
     section.querySelector('.lu-group-count').textContent = `${g.items.length} 只`;
     if (section === groupCursor) groupCursor = groupCursor.nextElementSibling;
@@ -631,7 +589,9 @@ function reconcileGroups(index, state) {
         let chart = index.charts.get(item.code);
         if (!chart) { chart = buildInlineChartRow(item, ctx); index.charts.set(item.code, chart); }
         for (const tab of chart.querySelectorAll('[data-period]')) {
-          tab.classList.toggle('active', tab.dataset.period === ctx.chartInstances.get(item.code)?.period);
+          const active = tab.dataset.period === ctx.chartInstances.get(item.code)?.period;
+          tab.classList.toggle('active', active);
+          tab.setAttribute('aria-pressed', String(active));
         }
         place(chart);
       }
@@ -642,10 +602,8 @@ function reconcileGroups(index, state) {
 
 // Public API: renderLimitUpPage(root, state, callbacks)
 //
-// The kline panel is rendered INLINE inside the matching stock row's tbody
-// (one tr with colspan=8 immediately after the clicked row), NOT as a
-// separate panel at the page bottom. To re-attach the chart instance, callers
-// (app.js) find `#lu-chart-host` and call createKlineChart on it.
+// Each expanded quote owns one chart row spanning LU_TABLE_COLSPAN columns.
+// The controller finds its two chart hosts using the quote code.
 //
 // callbacks: {
 //   navigateTo(path)
@@ -664,18 +622,19 @@ export function renderLimitUpPage(root, state, callbacks) {
   const s = state || { groups: [], refreshInterval: 30000, sortKey: 'amount', selectedCodes: new Set() };
 
   let index = pageIndexes.get(root);
-  if (!index || index.wrap.parentNode !== root) {
+  if (!index || !root.contains(index.wrap)) {
     const ctx = viewContext(s, cb);
     const toolbar = buildToolbar(ctx);
-    const wrap = el('section', { class: 'lu-groups', id: 'lu-groups' });
-    const status = el('footer', { class: 'status-bar', id: 'lu-status' });
-    root.replaceChildren(buildHeader(), toolbar.node, wrap, status);
-    index = { wrap, toolbar, status, ctx, rows: new Map(), charts: new Map(), groups: new Map() };
+    const wrap = el('div', { class: 'lu-groups', id: 'lu-groups' });
+    const header = renderHeaderView({ currentTheme: getCurrentTheme(), route: '#/limit-up', onToggleTheme: cb.onToggleTheme });
+    root.replaceChildren(header, el('main', { class: 'board-content' }, toolbar.node, wrap));
+    index = { wrap, toolbar, ctx, rows: new Map(), charts: new Map(), groups: new Map() };
     pageIndexes.set(root, index);
   } else {
     Object.assign(index.ctx, viewContext(s, cb));
   }
   index.toolbar.update(s);
-  patchLimitUpStatus(index.status, s);
+  const restore = rememberFocus(index.wrap);
   reconcileGroups(index, s);
+  restore();
 }

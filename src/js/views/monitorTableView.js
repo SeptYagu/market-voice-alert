@@ -1,3 +1,4 @@
+import { el, icon, rememberFocus, chartTrigger, checkTarget } from './ui.js';
 // 监控列表表格视图组件与语义化单元格 Patch
 import {
   formatNumber,
@@ -11,27 +12,6 @@ import { isFutureCode } from '../futures/instrument.js';
 
 const STALE_QUOTE_TITLE = '该行情本轮未刷新成功，显示的是上一次有效报价';
 
-function el(tag, attrs, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'on' && typeof v === 'object') {
-      for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
-    } else if (k === 'checked' && v) {
-      node.checked = true;
-    } else if (k === 'disabled' && v) {
-      node.disabled = true;
-    } else {
-      node.setAttribute(k, v);
-    }
-  }
-  for (const c of children) {
-    if (c === null || c === undefined || c === false) continue;
-    node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-  }
-  return node;
-}
 
 export function buildWatchHeaderCheckbox(watchList = [], selectedSet = new Set(), onSelectAll, onSelectNone) {
   const total = (watchList || []).length;
@@ -70,6 +50,7 @@ export function renderRow(code, isActive, options = {}) {
     quotesMap,
     selectedSet = new Set(),
     subscribedSet = new Set(),
+    useChartButton = false,
     callbacks = {}
   } = options;
 
@@ -78,6 +59,7 @@ export function renderRow(code, isActive, options = {}) {
   const checkbox = el('input', {
     type: 'checkbox',
     'data-code': code,
+    'data-focus-key': 'select-' + code,
     checked: selectedSet.has(code),
     on: {
       change: (e) => callbacks.onToggleSelect && callbacks.onToggleSelect(code, e.target.checked),
@@ -87,6 +69,7 @@ export function renderRow(code, isActive, options = {}) {
   const subCheckbox = el('input', {
     type: 'checkbox',
     'data-code-sub': code,
+    'data-focus-key': 'subscribe-' + code,
     title: '订阅播报/提醒',
     checked: subscribedSet.has(code),
     on: {
@@ -110,9 +93,11 @@ export function renderRow(code, isActive, options = {}) {
       'data-stale': stale ? 'true' : null,
       class: [isActive ? 'active' : null, stale ? 'stale' : null].filter(Boolean).join(' ') || null,
       title: stale ? STALE_QUOTE_TITLE : (isActive ? '点击关闭 K 线' : '点击查看 K 线'),
-      role: 'button',
-      tabindex: '0',
-      'aria-expanded': isActive ? 'true' : 'false',
+      // Standalone rows retain their original keyboard interface. In tables,
+      // a native button owns the disclosure without nesting other controls.
+      role: useChartButton ? null : 'button',
+      tabindex: useChartButton ? null : '0',
+      'aria-expanded': useChartButton ? null : String(!!isActive),
       on: {
         click: (e) => callbacks.onRowClick && callbacks.onRowClick(code, e),
         keydown: (e) => {
@@ -124,23 +109,24 @@ export function renderRow(code, isActive, options = {}) {
         }
       }
     },
-    el('td', { class: 'col-check', 'data-field': 'check' }, checkbox),
-    el('td', { class: 'col-sub', 'data-field': 'sub' }, subCheckbox),
-    el('td', { class: 'code', 'data-field': 'code' }, displayCode),
+    el('td', { class: 'col-check', 'data-field': 'check' }, checkTarget(checkbox, '选择 ' + displayCode)),
+    el('td', { class: 'code', 'data-field': 'code' },
+      useChartButton ? chartTrigger(code, displayCode, isActive, callbacks.onRowClick) : displayCode),
     el('td', { class: 'name', 'data-field': 'name' }, q.name || '...'),
+    el('td', { class: 'col-sub', 'data-field': 'sub' }, checkTarget(subCheckbox, '订阅 ' + displayCode)),
     el('td', { class: `num ${dir}`, 'data-field': 'price', title: stale ? STALE_QUOTE_TITLE : null },
       formatNumber(q.price, priceDecimals)),
     el('td', { class: `num ${dir}`, 'data-field': 'percent' }, formatPercent(q.changePercent)),
-    el('td', { class: 'num', 'data-field': 'open' }, formatPriceWithPercent(q.open, q.openChangePercent)),
-    el('td', { class: 'num', 'data-field': 'volume', title: isFuture ? '成交量' : '量比' }, isFuture ? (q.volume ? `${Math.round(q.volume).toLocaleString('en-US')}` : '-') : formatNumber(q.volumeRatio)),
-    el('td', { class: 'num', 'data-field': 'amount', title: isFuture ? '持仓量' : '成交额' }, isFuture ? (q.openInterest ? `持仓 ${Math.round(q.openInterest).toLocaleString('en-US')}` : '-') : formatAmount(q.amount)),
+    el('td', { class: 'num', 'data-field': 'open', 'data-label': '开盘 (涨幅)' }, formatPriceWithPercent(q.open, q.openChangePercent)),
+    el('td', { class: 'num', 'data-field': 'volume', 'data-label': isFuture ? '成交量' : '量比', title: isFuture ? '成交量' : '量比' }, isFuture ? (q.volume ? `${Math.round(q.volume).toLocaleString('en-US')}` : '-') : formatNumber(q.volumeRatio)),
+    el('td', { class: 'num', 'data-field': 'amount', 'data-label': isFuture ? '持仓量' : '成交额', title: isFuture ? '持仓量' : '成交额' }, isFuture ? (q.openInterest ? `持仓 ${Math.round(q.openInterest).toLocaleString('en-US')}` : '-') : formatAmount(q.amount)),
     el(
       'td',
       { class: 'col-op', 'data-field': 'op' },
       el(
         'button',
         {
-          class: 'btn-link',
+          class: 'btn-link', title: '删除', 'aria-label': '删除 ' + displayCode,
           on: {
             click: (e) => {
               e.stopPropagation();
@@ -148,7 +134,7 @@ export function renderRow(code, isActive, options = {}) {
             }
           }
         },
-        '删除'
+        icon('trash')
       )
     )
   );
@@ -172,8 +158,8 @@ export function renderInlineChartRow(code, options = {}) {
   const title = el(
     'div',
     { class: 'chart-inline-header' },
-    el('strong', {}, q.name || code),
-    el('span', { class: 'chart-inline-code' }, code),
+    el('span', { class: 'chart-inline-title' },
+      el('strong', {}, q.name || code), el('span', { class: 'chart-inline-code' }, code)),
     el('button', {
       class: 'chart-reload',
       id: `chart-reload-${code}`,
@@ -184,9 +170,9 @@ export function renderInlineChartRow(code, options = {}) {
           if (callbacks.onForceReload) callbacks.onForceReload(code);
         }
       }
-    }, '🔄 重新加载'),
+    }, icon('refresh'), '重新加载'),
     el('button', {
-      class: 'chart-close',
+      class: 'chart-close', 'data-focus-key': 'chart-' + code,
       title: '关闭',
       on: {
         click: (e) => {
@@ -194,14 +180,14 @@ export function renderInlineChartRow(code, options = {}) {
           if (callbacks.onCloseChart) callbacks.onCloseChart(code);
         }
       }
-    }, '× 关闭')
+    }, icon('close'), '关闭')
   );
 
   const tabs = el('div', { class: 'period-tabs' });
   for (const p of Object.keys(PERIODS)) {
     tabs.appendChild(el('button', {
       class: 'period-tab' + (p === inst.period ? ' active' : ''),
-      'data-period': p,
+      'data-period': p, 'aria-pressed': String(p === inst.period),
       on: {
         click: (e) => {
           e.stopPropagation();
@@ -232,7 +218,7 @@ export function renderInlineChartRow(code, options = {}) {
     { class: 'chart-split' },
     el(
       'section',
-      { class: 'chart-pane chart-pane-intraday' },
+      { class: 'chart-pane chart-pane-intraday', 'aria-label': (q.name || code) + ' 分时图' },
       el(
         'div',
         { class: 'chart-pane-title' },
@@ -245,7 +231,7 @@ export function renderInlineChartRow(code, options = {}) {
     ),
     el(
       'section',
-      { class: 'chart-pane chart-pane-kline' },
+      { class: 'chart-pane chart-pane-kline', 'aria-label': (q.name || code) + ' K线图' },
       el('div', { class: 'chart-pane-title' }, 'K线图'),
       status,
       host
@@ -272,17 +258,22 @@ export function renderTableView(wrap, options = {}) {
     callbacks = {}
   } = options;
 
+  const restore = rememberFocus(wrap);
   if (typeof beforeRerenderClean === 'function') {
     beforeRerenderClean();
   }
 
   wrap.innerHTML = '';
   if (!watchList.length) {
-    wrap.appendChild(el('div', { class: 'empty' }, '空空如也。先在上方输入代码添加吧～'));
+    wrap.appendChild(el('div', { class: 'empty' },
+      icon('watch'), el('strong', {}, '自选列表空空如也'),
+      el('p', {}, '搜索代码、名称或拼音即可添加。多个代码用逗号或空格分隔。'),
+      el('button', { on: { click: () => document.getElementById('code-input')?.focus() } }, icon('plus'), '添加第一个标的')
+    ));
     return;
   }
 
-  const table = el('table', { class: 'watch-table' });
+  const table = el('table', { class: 'watch-table', 'aria-label': '自选行情' });
   const hasFuturesInList = (watchList || []).some(isFutureCode);
   const thead = el(
     'thead',
@@ -291,11 +282,11 @@ export function renderTableView(wrap, options = {}) {
       'tr',
       {},
       el('th', { class: 'col-check', 'data-field': 'check', title: '勾选用于批量删除/导出' },
-        buildWatchHeaderCheckbox(watchList, selectedSet, callbacks.onSelectAll, callbacks.onSelectNone)
+        checkTarget(buildWatchHeaderCheckbox(watchList, selectedSet, callbacks.onSelectAll, callbacks.onSelectNone), '全选或取消全选自选标的')
       ),
-      el('th', { class: 'col-sub', 'data-field': 'sub', title: '勾选订阅语音播报与价格提醒' }, '🔊 订阅'),
       el('th', { class: 'code', 'data-field': 'code' }, '代码'),
       el('th', { class: 'name', 'data-field': 'name' }, '名称'),
+      el('th', { class: 'col-sub', 'data-field': 'sub', title: '勾选订阅语音播报与价格提醒' }, '订阅'),
       el('th', { class: 'num', 'data-field': 'price' }, '现价'),
       el('th', { class: 'num', 'data-field': 'percent' }, '涨跌幅'),
       el('th', { class: 'num', 'data-field': 'open' }, '开盘(涨幅)'),
@@ -313,6 +304,7 @@ export function renderTableView(wrap, options = {}) {
       quotesMap,
       selectedSet,
       subscribedSet,
+      useChartButton: true,
       callbacks
     }));
     if (isActive) {
@@ -329,6 +321,7 @@ export function renderTableView(wrap, options = {}) {
   if (typeof callbacks.onAfterMountCharts === 'function') {
     callbacks.onAfterMountCharts();
   }
+  restore();
 }
 
 export function updateRowQuoteCells(code, quote) {

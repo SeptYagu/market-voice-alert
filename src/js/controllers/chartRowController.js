@@ -248,7 +248,9 @@ export class ChartRowManager {
       const host = document.getElementById(`${this.prefix}chart-host-${code}`);
       const row = host?.closest('tr');
       for (const tab of row?.querySelectorAll('[data-period]') || []) {
-        tab.classList.toggle('active', tab.dataset.period === this.getInst(code)?.period);
+        const active = tab.dataset.period === this.getInst(code)?.period;
+        tab.classList.toggle('active', active);
+        tab.setAttribute('aria-pressed', String(active));
       }
       this.updateKlineStatus(code);
     });

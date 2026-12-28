@@ -196,6 +196,8 @@ export default defineConfig({
     }
   },
   build: {
+    // Keep the diagnostics document independent of the SPA, with the same hashed stylesheet.
+    rollupOptions: { input: { index: 'index.html', logs: 'logs.html' } },
     outDir: 'dist',
     assetsDir: 'assets',
     sourcemap: true,

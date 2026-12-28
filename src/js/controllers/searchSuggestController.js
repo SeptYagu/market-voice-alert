@@ -128,6 +128,11 @@ export function createSearchSuggestController(options = {}) {
   function renderDropdown() {
     if (!dropdownElement) return;
 
+    // Only results are a listbox. Loading, empty and retry messages have no
+    // selectable options, and the retry button must be reachable on its own.
+    const hasResults = !dictionaryLoading && !dictionaryError && candidates.length > 0;
+    dropdownElement.setAttribute('role', !isOpen || hasResults ? 'listbox' : 'group');
+    dropdownElement.setAttribute('aria-label', !isOpen || hasResults ? '匹配标的' : '搜索提示');
     if (!isOpen) {
       dropdownElement.hidden = true;
       dropdownElement.innerHTML = '';
@@ -140,7 +145,8 @@ export function createSearchSuggestController(options = {}) {
 
     dropdownElement.hidden = false;
     if (inputElement) {
-      inputElement.setAttribute('aria-expanded', 'true');
+      inputElement.setAttribute('aria-expanded', String(hasResults));
+      if (!hasResults) inputElement.removeAttribute('aria-activedescendant');
     }
 
     if (dictionaryLoading) {
@@ -156,6 +162,17 @@ export function createSearchSuggestController(options = {}) {
         </div>`;
       const retryBtn = dropdownElement.querySelector('#suggest-retry-btn');
       if (retryBtn) {
+        retryBtn.addEventListener('keydown', e => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            inputElement?.focus();
+          }
+        });
+        retryBtn.addEventListener('blur', () => {
+          if (!dictionaryError) return;
+          isOpen = false;
+          renderDropdown();
+        });
         retryBtn.addEventListener('click', (e) => {
           e.preventDefault();
           e.stopPropagation();
@@ -166,6 +183,7 @@ export function createSearchSuggestController(options = {}) {
               runSearch(inputElement.value);
             }
           });
+          inputElement?.focus();
         });
       }
       return;
@@ -173,13 +191,12 @@ export function createSearchSuggestController(options = {}) {
 
     if (!candidates.length) {
       dropdownElement.innerHTML = '<div class="suggest-state-row">未找到匹配标的，可尝试代码或其他名称</div>';
-      if (inputElement) inputElement.removeAttribute('aria-activedescendant');
       return;
     }
 
     const listEl = document.createElement('ul');
     listEl.className = 'suggest-list';
-    listEl.setAttribute('role', 'listbox');
+    listEl.setAttribute('role', 'presentation');
 
     candidates.forEach((cand, idx) => {
       const itemEl = document.createElement('li');
@@ -581,6 +598,7 @@ export function createSearchSuggestController(options = {}) {
     }
 
     if (e.key === 'Tab') {
+      if (!e.shiftKey && isOpen && dictionaryError) return;
       // Tab 移焦不添加，关闭下拉
       if (isOpen) {
         isOpen = false;
@@ -629,7 +647,8 @@ export function createSearchSuggestController(options = {}) {
     }
   }
 
-  function handleFocus() {
+  function handleFocus(e) {
+    if (e.relatedTarget?.id === 'suggest-retry-btn') return;
     initDictionary();
     if (inputElement && inputElement.value.trim() && !isBatchQuery(inputElement.value)) {
       runSearch(inputElement.value);

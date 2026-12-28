@@ -1,31 +1,11 @@
+import { el, icon, rememberFocus } from './ui.js';
 // 价格阈值提醒控制条视图组件
 
-function el(tag, attrs, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'on' && typeof v === 'object') {
-      for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
-    } else if (k === 'checked' && v) {
-      node.checked = true;
-    } else if (k === 'disabled' && v) {
-      node.disabled = true;
-    } else {
-      node.setAttribute(k, v);
-    }
-  }
-  for (const c of children) {
-    if (c === null || c === undefined || c === false) continue;
-    node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-  }
-  return node;
-}
 
 export function updateAlertHint(subscribedSize = 0) {
   const hint = document.querySelector('#alert-bar .ctl-hint');
   if (hint) {
-    hint.textContent = `订阅 ${subscribedSize}（行尾 🔊 列勾选）`;
+    hint.textContent = `已订阅 ${subscribedSize} 项`;
   }
 }
 
@@ -40,6 +20,7 @@ export function renderAlertBar(ctx) {
   } = ctx;
 
   if (!container) return;
+  const restore = rememberFocus(container);
   container.innerHTML = '';
   const notifOK = isNotificationSupported;
 
@@ -47,11 +28,13 @@ export function renderAlertBar(ctx) {
   const toggleBtn = el(
     'button',
     {
+      id: 'alert-toggle',
+      'aria-pressed': String(enabled),
       class: enabled ? 'btn-ctl-active' : 'btn-ctl-toggle',
       title: '点击切换价格阈值提醒（达到阈值时语音+通知）',
       on: { click: () => handlers.onToggleEnabled && handlers.onToggleEnabled(!alertState.enabled) }
     },
-    enabled ? '⏸ 停用价格提醒' : '🔔 启用价格提醒'
+    icon(enabled ? 'pause' : 'bell'), enabled ? '停用价格提醒' : '启用价格提醒'
   );
 
   const thresholdInput = el('input', {
@@ -91,17 +74,18 @@ export function renderAlertBar(ctx) {
       on: { click: () => handlers.onTestAlert && handlers.onTestAlert() },
       title: '用第一个订阅标的的当前涨跌幅模拟一次提醒'
     },
-    '🔔 测试提醒'
+    '测试提醒'
   );
 
   const permBits = [];
+  const permissions = { default: '未授权', granted: '已允许', denied: '已拒绝' };
   if (notifOK) {
     permBits.push(
-      el('span', { class: 'perm-label ctl-push-right' }, `桌面通知权限: ${notifPermission}`)
+      el('span', { class: 'perm-label ctl-push-right' }, `桌面通知 · ${permissions[notifPermission] || notifPermission}`)
     );
     if (notifPermission !== 'granted') {
       permBits.push(
-        el('button', { on: { click: () => handlers.onRequestNotification && handlers.onRequestNotification() } }, '请求通知权限')
+        el('button', { id: 'alert-request', on: { click: () => handlers.onRequestNotification && handlers.onRequestNotification() } }, '请求通知权限')
       );
     }
   } else {
@@ -110,31 +94,17 @@ export function renderAlertBar(ctx) {
     );
   }
 
-  const row1 = el(
-    'div',
-    { class: 'ctl-row' },
-    toggleBtn,
-    el(
-      'label',
-      { class: 'ctl-inline' },
-      el('span', { class: 'ctl-inline-label' }, '阈值: ±'),
-      thresholdInput,
-      el('span', { class: 'ctl-inline-label' }, '%')
+  container.append(
+    el('div', { class: 'section-heading' },
+      el('h2', { id: 'alert-title' }, icon('bell'), '价格提醒'),
+      el('span', { class: 'ctl-hint', title: '与语音播报使用同一份订阅' }, `已订阅 ${subscribedSize} 项`)
     ),
-    testBtn,
-    ...permBits
+    el('div', { class: 'ctl-buttons' }, toggleBtn, testBtn),
+    el('label', { class: 'ctl-inline' },
+      el('span', { class: 'ctl-inline-label' }, '涨跌幅阈值'),
+      '±', thresholdInput, '%'
+    ),
+    el('div', { class: 'ctl-row permission-row' }, ...permBits)
   );
-
-  const row2 = el(
-    'div',
-    { class: 'ctl-row' },
-    el(
-      'span',
-      { class: 'ctl-hint' },
-      `订阅 ${subscribedSize}（行尾 🔊 列勾选）`
-    )
-  );
-
-  container.appendChild(row1);
-  container.appendChild(row2);
+  restore();
 }
