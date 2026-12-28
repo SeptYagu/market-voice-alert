@@ -339,3 +339,37 @@ test.describe('触摸视口', () => {
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   });
 });
+
+
+test('320px mixed-script name fits without reducing quote legibility or touch targets', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  await openWatch(page);
+  const name = page.locator('#watch-tbody td.name').filter({ hasText: '沪深300连续' });
+  await expect(name).toBeVisible();
+  const metrics = await page.evaluate(() => {
+    const textGeometry = cell => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const boxes = Array.from(range.getClientRects()).filter(r => r.width > 0);
+      const bounds = cell.getBoundingClientRect();
+      return {
+        oneLine: new Set(boxes.map(r => r.top)).size === 1,
+        inside: boxes.length > 0 && boxes.every(r => r.left >= bounds.left - 1 && r.right <= bounds.right + 1)
+      };
+    };
+    const rows = Array.from(document.querySelectorAll('#watch-tbody > tr[data-code]'));
+    const target = rows.find(row => row.querySelector('td.name').textContent === '沪深300连续');
+    return {
+      name: textGeometry(target.querySelector('td.name')),
+      priceCells: rows.every(row => {
+        const result = textGeometry(row.querySelector('td[data-field="price"]'));
+        return result.oneLine && result.inside;
+      }),
+      touchCells: rows.every(row => ['check', 'sub', 'op'].every(field =>
+        row.querySelector('td[data-field="' + field + '"]').getBoundingClientRect().width >= 44)),
+      nameSize: getComputedStyle(target.querySelector('td.name')).fontSize
+    };
+  });
+  expect(metrics).toEqual({ name: { oneLine: true, inside: true }, priceCells: true, touchCells: true, nameSize: '14px' });
+  await expectPageFits(page);
+});
