@@ -134,7 +134,12 @@ export async function fetchEastmoneyOne(code, { signal } = {}) {
   const res = await fetch(url, { signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   const json = await res.json();
-  return parseEastmoney(json);
+  // This endpoint answers one security. A missing or contradictory exchange
+  // echo is not evidence for another row, even when its six digits match.
+  const domestic = STOCK_RE.test(code);
+  if (domestic && ![0, 1, '0', '1'].includes(json?.data?.f107)) return null;
+  const quote = parseEastmoney(json);
+  return domestic && quote?.code !== code ? null : quote;
 }
 
 export async function fetchEastmoney(codes, opts = {}) {

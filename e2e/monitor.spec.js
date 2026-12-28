@@ -72,6 +72,37 @@ test.describe('监控页', () => {
     await mounted.dispose();
   });
 
+  test('同号沪深行只接受匹配的备源；错市回包只标记指数，恢复后各自刷新', async ({ page }) => {
+    let market = 1, indexPrice = 3300;
+    const f = Array(40).fill('');
+    [f[1], f[2], f[3], f[4]] = ['Bank', '000001', 10, 10];
+    await page.route('**/api/tencent**', route =>
+      route.fulfill({ body: 'v_sz000001="' + f.join('~') + '";' }));
+    await page.route('**/api/eastmoney/qt/**', route => route.fulfill({ json: {
+      data: { f57: '000001', f107: market, f58: 'Index', f43: indexPrice * 100, f60: 330000 }
+    } }));
+    await page.goto('/');
+    await page.fill('#code-input', 'sz000001,sh000001');
+    await page.press('#code-input', 'Enter');
+    const bank = page.locator('tr[data-code="sz000001"]');
+    const index = page.locator('tr[data-code="sh000001"]');
+    const price = row => row.locator('[data-field="price"]');
+    const refresh = page.getByRole('button', { name: /立即刷新/ });
+    await expect(price(index)).toHaveText('3300.00');
+    await expect(price(bank)).toHaveText('10.00');
+    market = 0; indexPrice = 3400;
+    await refresh.click();
+    await expect(index).toHaveAttribute('data-stale', 'true');
+    await expect(price(index)).toHaveText('3300.00');
+    await expect(price(bank)).toHaveText('10.00');
+    await expect(bank).not.toHaveAttribute('data-stale', 'true');
+    market = 1;
+    await refresh.click();
+    await expect(price(index)).toHaveText('3400.00');
+    await expect(index).not.toHaveAttribute('data-stale', 'true');
+    await expect(price(bank)).toHaveText('10.00');
+  });
+
   test('删除按钮移除一行', async ({ page }) => {
     await page.goto('http://127.0.0.1:5173/');
     await page.fill('#code-input', 'sh600519');
