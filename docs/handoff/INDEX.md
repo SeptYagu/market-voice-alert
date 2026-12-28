@@ -1,7 +1,5 @@
 # 交接文档索引 (Handoff Index)
 
-- [2026-12-28 320px 监控名称换行回归](2026-12-28-compact-quote-name-handoff.md)
-
 - [2026-12-28 港美开市期间的共享行情轮询](2026-12-28-foreign-quote-schedule-handoff.md)
 
 - [2026-12-28 行情监控、涨停看板与运行日志布局（隔离候选）](2026-12-28-market-layout-handoff.md)

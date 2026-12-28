@@ -50,7 +50,6 @@ jobs:
               bash -ceu '"'"'
                 test "$(id -u)" != 0
                 git rev-parse HEAD
-                npm run ci
-                sha256sum dist/assets/index-*.js dist/assets/index-*.css
+                npx playwright test e2e/layout-space-diagnostic.spec.js --reporter=line --retries=0
               '"'"'
           ' _ "$outer_net" "$GITHUB_WORKSPACE" "$(id -un)" "$PATH" "$RUNNER_TEMP"

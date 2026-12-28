@@ -1026,11 +1026,6 @@ input.input-shake { border-color: var(--danger-color); }
   .ctl-buttons button { padding-inline: var(--space-02); }
   .watch-table > thead > tr > th, .momentum-table > thead > tr > th { font-size: .75rem; }
   #watch-tbody > tr[data-code] > td.name { font-size: .875rem; }
-  /* At the narrowest widths preserve the name's reading space without reducing
-     the 44px action targets or the existing price/name font sizes. */
-  .watch-table > thead > tr, #watch-tbody > tr[data-code] {
-    grid-template-columns: var(--touch) minmax(0,1.25fr) minmax(5rem,1fr) var(--touch) var(--touch);
-  }
   .momentum-table th.name::after, .momentum-table th[data-field="price"]::after { content: ""; }
   .chart-inline-header, .lu-chart-inline-header { gap: var(--space-02); }
   .chart-inline-header button, .lu-chart-inline-header button { padding-inline: var(--space-02); }
