@@ -1030,6 +1030,17 @@ input.input-shake { border-color: var(--danger-color); }
   .chart-inline-header, .lu-chart-inline-header { gap: var(--space-02); }
   .chart-inline-header button, .lu-chart-inline-header button { padding-inline: var(--space-02); }
 }
+/* Recover the missing name space at the two tight viewport boundaries
+   without narrowing the price track, changing type, or shrinking controls. */
+@media (max-width: 20.5rem) {
+  :root { --gutter: var(--space-02); }
+}
+@media (min-width: 76rem) and (max-width: 78rem) {
+  .watch-table > thead > tr > th.name, #watch-tbody > tr[data-code] > td.name {
+    padding-inline: var(--space-02);
+  }
+}
+
 @media (forced-colors: active) {
   .nav-link.active, .chart-trigger[aria-expanded="true"] { text-decoration: underline; }
   button[aria-pressed="true"], .pin-btn.active { outline: 2px solid Highlight; outline-offset: -4px; }
