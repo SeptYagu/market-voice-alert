@@ -28,6 +28,7 @@ jobs:
           sha256sum package-lock.json
           npm ci
           npx playwright install --with-deps chromium --only-shell
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       - name: Full existing gate with loopback only
         shell: bash
         run: |
@@ -50,7 +51,7 @@ jobs:
               bash -ceu '"'"'
                 test "$(id -u)" != 0
                 git rev-parse HEAD
-                fc-match sans-serif:lang=zh
+                fc-match "Noto Sans CJK SC"
                 fc-list :lang=zh family | sort -u
                 npm run ci
                 sha256sum dist/assets/index-*.js
