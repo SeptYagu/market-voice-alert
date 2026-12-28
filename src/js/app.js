@@ -79,10 +79,7 @@ import {
   isAutoRefreshAllowedInSession,
   normalizeSmartSchedule,
   isFuturesMarketOpen,
-  isLiveTradeDate,
-  resolveSessionStrategy,
-  hkStockStrategy,
-  usStockStrategy
+  isLiveTradeDate
 } from './marketSession.js';
 
 import {
@@ -1173,18 +1170,6 @@ function isDataAutoRefreshAllowedNow() {
   return isAutoRefreshAllowedInSession(session, DATA_REFRESH_SCHEDULE);
 }
 
-// Quote polling is shared by watchlist, speech and expanded/pinned symbols.
-// Extend only this gate for actual HK/US quote consumers; the mainland
-// limit-up pool must continue to use the existing data schedule.
-function isSharedQuoteAutoRefreshAllowedNow(allowed = isDataAutoRefreshAllowedNow()) {
-  if (allowed) return true;
-  const now = new Date();
-  return monitorCtrl.getRefreshCodes().some(code => {
-    const strategy = resolveSessionStrategy(code);
-    return (strategy === hkStockStrategy || strategy === usStockStrategy) && strategy.isTradingNow(now);
-  });
-}
-
 function processAlerts() {
   if (!state.alert.enabled) return;
   if (!state.subscribed.size) return;
@@ -1477,7 +1462,7 @@ function updateMomentumQuoteCells(code) {
   momentumCtrl.updateQuoteCells(code);
 }
 
-function restartTimer() { monitorCtrl.applySchedule(isSharedQuoteAutoRefreshAllowedNow()); }
+function restartTimer() { monitorCtrl.applySchedule(isDataAutoRefreshAllowedNow()); }
 function stopMonitorTimer() { monitorCtrl.stopTimer(); }
 
 function handleMonitorAutoRefreshToggle(enabled) {
@@ -1501,7 +1486,7 @@ function applyDataRefreshSchedule() {
 
   // 主监控页与涨停看板均依赖全局 state.quotes 共享行情流与活跃图表订阅，保持后台轮询
   const needsSharedQuotes = true;
-  monitorCtrl.applySchedule(isSharedQuoteAutoRefreshAllowedNow(allowed), needsSharedQuotes);
+  monitorCtrl.applySchedule(allowed, needsSharedQuotes);
 
   if (state.limitUp.autoRefreshEnabled && hasLimitUpRoot) {
     if (!allowed) {

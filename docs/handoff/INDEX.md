@@ -1,7 +1,5 @@
 # 交接文档索引 (Handoff Index)
 
-- [2026-12-28 港美开市期间的共享行情轮询](2026-12-28-foreign-quote-schedule-handoff.md)
-
 - [2026-12-28 行情监控、涨停看板与运行日志布局（隔离候选）](2026-12-28-market-layout-handoff.md)
 
 - [2026-12-28 日K禁止跨交易日旧报价覆盖](2026-12-28-daily-quote-date-handoff.md)

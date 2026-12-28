@@ -50,6 +50,8 @@ jobs:
               bash -ceu '"'"'
                 test "$(id -u)" != 0
                 git rev-parse HEAD
+                fc-match sans-serif:lang=zh
+                fc-list :lang=zh family | sort -u
                 npm run ci
                 sha256sum dist/assets/index-*.js
               '"'"'
