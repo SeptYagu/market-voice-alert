@@ -80,6 +80,7 @@ export function createLimitUpController(appContext) {
   const {
     getState,
     limitUpChartMgr,
+    onToggleTheme,
     onNavigate,
     onAddToWatchList,
     flashInfo,
@@ -121,6 +122,7 @@ export function createLimitUpController(appContext) {
     for (const code of [...lu.selectedCodes]) if (!visible.has(code)) lu.selectedCodes.delete(code);
     for (const code of [...lu.expandedCodes]) if (!visible.has(code)) closeLimitUpChart(code, { render: false });
     renderLimitUpPage(limitUpRootEl, lu, {
+      onToggleTheme,
       navigateTo: (path) => onNavigate(path),
       addToWatchListAndNavigate: handleLimitUpAddAndNavigate,
       onRefreshChange: handleLimitUpRefreshChange,

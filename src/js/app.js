@@ -1,9 +1,7 @@
 import {
   initTheme,
   toggleTheme,
-  getCurrentTheme,
-  THEME_ICONS,
-  THEME_LABELS
+  getCurrentTheme
 } from './theme.js';
 import {
   getWatchList,
@@ -91,7 +89,9 @@ import {
 import { showConfirmModal } from './modal.js';
 import { renderVoiceBar as renderVoiceBarView, updateVoiceHint as updateVoiceHintView } from './views/voiceBarView.js';
 import { renderAlertBar as renderAlertBarView, updateAlertHint as updateAlertHintView } from './views/alertBarView.js';
-import { renderHeaderView, updateMonitorAutoRefreshButton as updateMonitorAutoRefreshButtonView } from './views/headerView.js';
+import { el } from './views/ui.js';
+import { createSettingsView } from './views/settingsView.js';
+import { renderHeaderView, updateThemeButton, updateMonitorAutoRefreshButton as updateMonitorAutoRefreshButtonView } from './views/headerView.js';
 import { renderToolbarView } from './views/toolbarView.js';
 import { createSearchSuggestController } from './controllers/searchSuggestController.js';
 import {
@@ -440,6 +440,7 @@ export const momentumChartCtlMap = momentumChartMgr.klineCtlMap;
 export const limitUpCtrl = createLimitUpController({
   getState: () => state,
   limitUpChartMgr,
+  onToggleTheme: handleToggleTheme,
   onNavigate: (path) => navigate(path),
   onAddToWatchList: (code, opts = {}) => {
     const wasInList = state.watchList.includes(code);
@@ -467,45 +468,24 @@ export const momentumCtrl = createMomentumController({
 
 let appRouter = null;
 
-function el(tag, attrs = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'on' && typeof v === 'object') {
-      for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
-    } else if (k.startsWith('data-') || k === 'type' || k === 'value' || k === 'placeholder' || k === 'title' || k === 'id') {
-      node.setAttribute(k, v);
-    } else if (k === 'checked' && v) {
-      node.checked = true;
-    } else if (k === 'disabled' && v) {
-      node.disabled = true;
-    } else {
-      node.setAttribute(k, v);
-    }
-  }
-  for (const c of children) {
-    if (c === null || c === undefined || c === false) continue;
-    node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-  }
-  return node;
-}
-
 export function renderMonitorPage(root) {
   if (!root) return;
   root.innerHTML = '';
-  root.appendChild(renderHeaderView({
+  const settings = createSettingsView();
+  const header = renderHeaderView({
     currentTheme: getCurrentTheme(),
+    onToggleTheme: handleToggleTheme,
+    settingsButton: settings.button
+  });
+  const toolbar = renderToolbarView({
     refreshInterval: state.refreshInterval,
     refreshOptions: REFRESH_OPTIONS,
-    onRefreshChange: handleRefreshChange,
-    onToggleTheme: handleToggleTheme
-  }));
-  root.appendChild(renderToolbarView({
     autoRefreshEnabled: state.autoRefreshEnabled,
+    getAutoRefreshEnabled: () => state.autoRefreshEnabled,
     autoRefreshPaused: state.autoRefreshPausedBySchedule,
     handlers: {
       onAdd: handleAdd,
+      onRefreshChange: handleRefreshChange,
       onRefreshNow: handleRefreshNow,
       onAutoRefreshToggle: handleMonitorAutoRefreshToggle,
       onSelectAll: handleSelectAll,
@@ -513,12 +493,14 @@ export function renderMonitorPage(root) {
       onDeleteSelected: handleDeleteSelected,
       onExport: handleExport
     }
-  }));
-  root.appendChild(el('section', { class: 'ctl-bar', id: 'voice-bar' }));
-  root.appendChild(el('section', { class: 'ctl-bar', id: 'alert-bar' }));
-  root.appendChild(el('section', { class: 'table-wrap', id: 'table-wrap' }));
-  root.appendChild(el('section', { class: 'momentum-section', id: 'momentum-section' }));
-  root.appendChild(el('footer', { class: 'status-bar', id: 'status-bar' }));
+  });
+  const watch = el('section', { class: 'panel watch-panel', 'aria-labelledby': 'watch-title' },
+    toolbar, el('div', { class: 'table-wrap', id: 'table-wrap' }));
+  const momentum = el('section', {
+    class: 'panel momentum-section', id: 'momentum-section', 'aria-labelledby': 'momentum-title'
+  });
+  root.append(header, settings.drawer, el('div', { class: 'monitor-layout' },
+    el('main', { class: 'market-content' }, watch, momentum), settings.rail));
   renderVoiceBar();
   renderAlertBar();
   renderTable();
@@ -679,9 +661,9 @@ function renderStatus() {
   parts.push(`共 ${state.watchList.length} 项`);
   if (state.selected.size) parts.push(`已选 ${state.selected.size}`);
   if (state.subscribed.size) parts.push(`订阅 ${state.subscribed.size}`);
-  if (state.voice.enabled) parts.push(state.voicePausedBySchedule ? '🔇 智能暂停' : '🔊');
+  if (state.voice.enabled) parts.push(state.voicePausedBySchedule ? '智能暂停' : '定时播报已启用');
   if (state.autoRefreshEnabled && state.autoRefreshPausedBySchedule) parts.push('行情自动刷新暂停');
-  if (state.alert.enabled) parts.push(`🔔 ±${state.alert.threshold}%`);
+  if (state.alert.enabled) parts.push(`提醒 ±${state.alert.threshold}%`);
   if (state.loading) parts.push('加载中...');
   if (state.lastUpdate) {
     parts.push(`更新于 ${formatDateTime(state.lastUpdate)}`);
@@ -693,6 +675,7 @@ function renderStatus() {
   }
   if (state.info) parts.push(state.info);
   if (state.error) parts.push(`错误: ${state.error}`);
+  bar.classList.toggle('has-warning', !!(state.error || state.failedCodes?.length));
   bar.textContent = parts.join(' · ');
 }
 
@@ -724,15 +707,8 @@ function updateIntradayStatusForCode(code, statusEl) {
   el2.className = 'chart-status' + (inst.intradayError ? ' has-error' : '');
 }
 
-function updateThemeButton() {
-  const btn = document.getElementById('theme-toggle');
-  if (!btn) return;
-  const theme = getCurrentTheme();
-  btn.textContent = THEME_ICONS[theme] + ' ' + THEME_LABELS[theme];
-  btn.title = `当前: ${THEME_LABELS[theme]} (点击切换)`;
-}
-
 function renderData() {
+  updateMonitorAutoRefreshButton();
   renderTable();
   renderMomentumSection();
   updateVoiceHint();
@@ -742,7 +718,8 @@ function renderData() {
 
 function handleToggleTheme() {
   toggleTheme();
-  updateThemeButton();
+  const button = document.getElementById('theme-toggle');
+  if (button) updateThemeButton(button, getCurrentTheme());
   for (const ctl of chartInstanceMap.values()) {
     if (!ctl) continue;
     try {
@@ -1117,7 +1094,7 @@ function handleAlertThresholdBlur(rawValue) {
 
 function handleTestAlert() {
   if (!state.subscribed.size) {
-    flashError('请先在表格行尾 🔊 列勾选至少一个订阅标的');
+    flashError('请先在表格“订阅”列勾选至少一个订阅标的');
     return;
   }
   // Pick the first subscribed code that has a loaded quote.
@@ -1398,8 +1375,10 @@ function showToast(msg, type = 'error') {
   if (!toast) {
     toast = document.createElement('div');
     toast.id = 'app-toast';
-    document.body.appendChild(toast);
   }
+  // A native modal makes the rest of the document inert, including live regions.
+  const host = document.querySelector('#settings-drawer[open]') || document.body;
+  if (toast.parentNode !== host) host.appendChild(toast);
   toast.className = `app-toast app-toast-${type}`;
   toast.textContent = msg;
   toast.style.display = 'block';

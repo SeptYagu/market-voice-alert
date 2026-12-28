@@ -1,3 +1,4 @@
+import { el, icon, rememberFocus, chartTrigger, checkTarget } from './ui.js';
 // 10 日强势股视图组件与语义化单元格 Patch
 
 import {
@@ -25,27 +26,6 @@ export {
   getMomentumReasonText
 };
 
-function el(tag, attrs, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'on' && typeof v === 'object') {
-      for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
-    } else if (k === 'checked' && v) {
-      node.checked = true;
-    } else if (k === 'disabled' && v) {
-      node.disabled = true;
-    } else {
-      node.setAttribute(k, v);
-    }
-  }
-  for (const c of children) {
-    if (c === null || c === undefined || c === false) continue;
-    node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-  }
-  return node;
-}
 
 export function buildMomentumHeaderCheckbox(items, selectedCodes, onSelectChange) {
   const codes = (items || []).map((it) => it.code).filter(Boolean);
@@ -84,7 +64,7 @@ export function renderMomentumChartRow(item, colCount, ctx) {
       'button',
       {
         class: p === period ? 'active' : '',
-        'data-period': p,
+        'data-period': p, 'aria-pressed': String(p === period),
         on: { click: () => onPeriodChange && onPeriodChange(item.code, p) }
       },
       label
@@ -100,18 +80,18 @@ export function renderMomentumChartRow(item, colCount, ctx) {
       title: '从网络强制重新拉取',
       on: { click: () => onForceReload && onForceReload(item.code) }
     },
-    '⟳ 刷新'
+    icon('refresh'), '刷新'
   );
 
   const closeBtn = el(
     'button',
     {
-      class: 'btn-close-chart',
+      class: 'btn-close-chart', 'data-focus-key': 'chart-' + item.code,
       title: '关闭图表',
       'aria-label': `关闭 ${item.name || item.code} 图表`,
       on: { click: () => onCloseChart && onCloseChart(item.code) }
     },
-    '✕'
+    icon('close')
   );
 
   const title = el(
@@ -145,7 +125,7 @@ export function renderMomentumChartRow(item, colCount, ctx) {
   const pane = el(
     'div',
     { class: 'chart-split momentum-chart-split' },
-    el('section', { class: 'chart-pane chart-pane-kline momentum-kline-pane', style: 'width: 100%;' },
+    el('section', { class: 'chart-pane chart-pane-kline momentum-kline-pane', 'aria-label': (item.name || item.code) + ' 强势股 K线图' },
       el('div', { class: 'chart-pane-title' }, 'K线图'),
       status,
       host
@@ -163,14 +143,14 @@ export function renderGainCellContent(item) {
   const dir = priceDirection(gainVal);
   const mainSpan = el('span', { class: `momentum-gain-main ${dir}` }, formatPercent(gainVal));
   if (Number.isFinite(maxGainVal) && (maxGainVal > gainVal || isPulledBack(item))) {
-    const subText = `触及 ${formatPercent(maxGainVal)} · 回踩 ${formatPercent(pullbackVal)}`;
     const subSpan = el(
       'span',
       {
         class: 'momentum-gain-sub',
         title: `10日最高触及 ${formatPercent(maxGainVal)}，自高点回落 ${formatPercent(pullbackVal)}`
       },
-      subText
+      el('span', {}, '触及 ' + formatPercent(maxGainVal)), ' ',
+      el('span', {}, '· 回踩 ' + formatPercent(pullbackVal))
     );
     return el('div', { class: 'momentum-gain-wrap' }, mainSpan, subSpan);
   }
@@ -224,6 +204,7 @@ export function renderMomentumSectionView(wrap, options = {}) {
     callbacks = {}
   } = options;
 
+  const restore = rememberFocus(wrap);
   if (typeof beforeRerenderClean === 'function') {
     beforeRerenderClean();
   }
@@ -240,12 +221,13 @@ export function renderMomentumSectionView(wrap, options = {}) {
   const head = el(
     'header',
     { class: 'momentum-header' },
-    el('div', { class: 'momentum-title' }, `10日强势股 (触及超${MOMENTUM_THRESHOLD_PCT}%)`),
+    el('h2', { class: 'momentum-title', id: 'momentum-title' },
+      icon('trend'), '10日强势股', el('span', { class: 'momentum-rule' }, `触及超${MOMENTUM_THRESHOLD_PCT}% · 按冲高排序`)),
     el('div', { class: 'momentum-actions' },
       el(
         'button',
         {
-          disabled: s.loading || s.serverScanning,
+          id: 'momentum-scan', disabled: s.loading || s.serverScanning,
           on: { click: () => callbacks.onScan && callbacks.onScan() }
         },
         '扫描'
@@ -253,7 +235,7 @@ export function renderMomentumSectionView(wrap, options = {}) {
       el(
         'button',
         {
-          disabled: !s.loading && !s.serverScanning,
+          id: 'momentum-stop', disabled: !s.loading && !s.serverScanning,
           on: { click: () => callbacks.onStop && callbacks.onStop() }
         },
         '停止'
@@ -269,25 +251,26 @@ export function renderMomentumSectionView(wrap, options = {}) {
   const items = sortMomentumItems(s.items, s.pinnedCodes);
   if (!items.length) {
     wrap.appendChild(el('div', { class: 'momentum-empty' }, (s.loading || s.serverScanning) ? '扫描中...' : '暂无结果'));
+    restore();
     return;
   }
 
-  const table = el('table', { class: 'momentum-table', id: 'momentum-table' });
+  const table = el('table', { class: 'momentum-table', id: 'momentum-table', 'aria-label': '10日强势股行情' });
   const colCount = 11;
   table.appendChild(el(
     'thead',
     {},
     el('tr', {},
-      el('th', { class: 'col-check', 'data-field': 'check' }, buildMomentumHeaderCheckbox(items, s.selectedCodes, callbacks.onSelectAllChange)),
-      el('th', { class: 'col-sub', 'data-field': 'sub', title: '勾选订阅语音播报与价格提醒' }, '播报'),
-      el('th', { class: 'col-pin', 'data-field': 'pin' }, '固定'),
+      el('th', { class: 'col-check', 'data-field': 'check' }, checkTarget(buildMomentumHeaderCheckbox(items, s.selectedCodes, callbacks.onSelectAllChange), '全选或取消全选强势股')),
       el('th', { class: 'code', 'data-field': 'code' }, '代码'),
       el('th', { class: 'name', 'data-field': 'name' }, '名称'),
+      el('th', { class: 'col-sub', 'data-field': 'sub', title: '勾选订阅语音播报与价格提醒' }, '订阅'),
+      el('th', { class: 'col-pin', 'data-field': 'pin' }, '固定'),
       el('th', {
         class: 'num',
         'data-field': 'gain',
         title: '主数值为当前 10 日累计涨幅；列表按 10 日内最高触及涨幅排序（副行显示触及值与回踩幅度）'
-      }, '10日涨幅(按冲高排序)'),
+      }, '10日涨幅'),
       el('th', { class: 'num', 'data-field': 'price' }, '现价'),
       el('th', { class: 'num', 'data-field': 'percent' }, '当日涨幅'),
       el('th', { class: 'num', 'data-field': 'amount' }, '成交额'),
@@ -311,45 +294,40 @@ export function renderMomentumSectionView(wrap, options = {}) {
         ].filter(Boolean).join(' '),
         'data-momentum-code': item.code,
         title: active ? '点击关闭 K 线' : '点击查看 K 线',
-        role: 'button',
-        tabindex: '0',
-        'aria-expanded': active ? 'true' : 'false',
         on: {
-          click: (e) => callbacks.onRowClick && callbacks.onRowClick(item.code, e),
-          keydown: (e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'BUTTON')) return;
-              e.preventDefault();
-              if (callbacks.onRowClick) callbacks.onRowClick(item.code, e);
-            }
-          }
+          click: (e) => callbacks.onRowClick && callbacks.onRowClick(item.code, e)
         }
       },
       el('td', { class: 'col-check', 'data-field': 'check' },
-        el('input', {
+        checkTarget(el('input', {
           type: 'checkbox',
           'data-momentum-select': item.code,
+          'data-focus-key': 'momentum-select-' + item.code,
           checked: !!selected,
           on: {
             click: (e) => e.stopPropagation(),
             change: (e) => callbacks.onToggleSelect && callbacks.onToggleSelect(item.code, e.target.checked)
           }
-        })
+        }), '选择 ' + item.code)
       ),
+      el('td', { class: 'code', 'data-field': 'code' }, chartTrigger(item.code, item.code, active, callbacks.onRowClick)),
+      el('td', { class: 'name', 'data-field': 'name' }, item.name || '-'),
       el('td', { class: 'col-sub', 'data-field': 'sub' },
-        el('input', {
+        checkTarget(el('input', {
           type: 'checkbox',
           'data-momentum-sub': item.code,
           title: '订阅播报/提醒',
+          'data-focus-key': 'momentum-sub-' + item.code,
           checked: !!subscribed,
           on: {
             click: (e) => e.stopPropagation(),
             change: (e) => callbacks.onToggleSubscribe && callbacks.onToggleSubscribe(item.code, e.target.checked)
           }
-        })
+        }), '订阅 ' + item.code)
       ),
       el('td', { class: 'col-pin', 'data-field': 'pin' },
         el('button', {
+          'data-focus-key': 'momentum-pin-' + item.code,
           class: 'pin-btn' + (pinned ? ' active' : ''),
           title: pinned ? '取消固定' : '固定',
           'aria-label': pinned ? `取消固定 ${item.name || item.code}` : `固定 ${item.name || item.code}`,
@@ -361,8 +339,6 @@ export function renderMomentumSectionView(wrap, options = {}) {
           }
         }, pinned ? '取消固定' : '固定')
       ),
-      el('td', { class: 'code', 'data-field': 'code' }, item.code),
-      el('td', { class: 'name', 'data-field': 'name' }, item.name || '-'),
       el('td', { class: 'num momentum-gain-cell', 'data-field': 'gain' }, renderGainCellContent(item)),
       el('td', { class: 'num', 'data-field': 'price' }, formatNumber(item.price)),
       el('td', { class: `num ${dir}`, 'data-field': 'percent' }, formatPercent(item.changePercent)),
@@ -381,9 +357,10 @@ export function renderMomentumSectionView(wrap, options = {}) {
     }
   }
   table.appendChild(tbody);
-  wrap.appendChild(table);
+  wrap.appendChild(el('div', { class: 'momentum-table-wrap' }, table));
 
   if (typeof callbacks.onAfterMountCharts === 'function') {
     callbacks.onAfterMountCharts();
   }
+  restore();
 }

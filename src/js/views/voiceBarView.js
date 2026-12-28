@@ -1,26 +1,6 @@
+import { el, icon, rememberFocus } from './ui.js';
 // 语音播报控制条视图组件
 
-function el(tag, attrs, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs || {})) {
-    if (v === null || v === undefined || v === false) continue;
-    if (k === 'class') node.className = v;
-    else if (k === 'on' && typeof v === 'object') {
-      for (const [ev, fn] of Object.entries(v)) node.addEventListener(ev, fn);
-    } else if (k === 'checked' && v) {
-      node.checked = true;
-    } else if (k === 'disabled' && v) {
-      node.disabled = true;
-    } else {
-      node.setAttribute(k, v);
-    }
-  }
-  for (const c of children) {
-    if (c === null || c === undefined || c === false) continue;
-    node.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
-  }
-  return node;
-}
 
 // `title` is appended last on purpose: inserting it before `onChange` would silently
 // remap the callback of every existing caller.
@@ -30,6 +10,7 @@ export function renderVoiceScheduleToggle(key, label, checked, disabled = false,
     { class: 'schedule-toggle' + (checked ? ' active' : ''), title: title || null },
     el('input', {
       type: 'checkbox',
+      id: 'schedule-' + key,
       checked: !!checked,
       disabled: !!disabled,
       on: { change: (e) => onChange && onChange(key, e.target.checked) }
@@ -52,6 +33,7 @@ export function renderFieldToggle(key, label, index, fields, fieldsOrder, handle
       el('input', {
         type: 'checkbox',
         checked,
+        id: 'voice-field-' + key,
         'data-field': key,
         on: { change: (e) => handlers.onFieldChange && handlers.onFieldChange(key, e.target.checked) }
       }),
@@ -65,24 +47,26 @@ export function renderFieldToggle(key, label, index, fields, fieldsOrder, handle
         {
           class: 'field-move',
           type: 'button',
+          id: 'voice-up-' + key,
           disabled: isFirst,
           title: '上移',
           'aria-label': `上移 ${label}`,
           on: { click: () => handlers.onMoveField && handlers.onMoveField(key, 'up') }
         },
-        '▲'
+        icon('up')
       ),
       el(
         'button',
         {
           class: 'field-move',
           type: 'button',
+          id: 'voice-down-' + key,
           disabled: isLast,
           title: '下移',
           'aria-label': `下移 ${label}`,
           on: { click: () => handlers.onMoveField && handlers.onMoveField(key, 'down') }
         },
-        '▼'
+        icon('down')
       )
     )
   );
@@ -91,7 +75,7 @@ export function renderFieldToggle(key, label, index, fields, fieldsOrder, handle
 export function updateVoiceHint(subscribedSize = 0) {
   const hint = document.querySelector('#voice-bar .ctl-hint');
   if (hint) {
-    hint.textContent = `订阅 ${subscribedSize}（行尾 🔊 列勾选）`;
+    hint.textContent = `已订阅 ${subscribedSize} 项`;
   }
 }
 
@@ -107,6 +91,7 @@ export function renderVoiceBar(ctx) {
   } = ctx;
 
   if (!container) return;
+  const restore = rememberFocus(container);
   container.innerHTML = '';
   const speechOK = isSpeechSupported;
 
@@ -114,12 +99,15 @@ export function renderVoiceBar(ctx) {
   const toggleBtn = el(
     'button',
     {
+      id: 'voice-toggle',
+      'aria-pressed': String(enabled),
+      'aria-label': enabled ? '⏸ 停用定时语音播报' : '▶ 启用定时语音播报',
       class: enabled ? 'btn-ctl-active' : 'btn-ctl-toggle',
       disabled: !speechOK,
       title: speechOK ? '点击切换定时语音播报' : '当前浏览器不支持语音合成',
       on: { click: () => handlers.onToggleEnabled && handlers.onToggleEnabled(!voiceState.enabled) }
     },
-    enabled ? '⏸ 停用定时语音播报' : '▶ 启用定时语音播报'
+    icon(enabled ? 'pause' : 'play'), enabled ? '停用定时语音播报' : '启用定时语音播报'
   );
 
   const intervalInput = el('input', {
@@ -164,41 +152,34 @@ export function renderVoiceBar(ctx) {
   const testBtn = el(
     'button',
     { on: { click: () => handlers.onTestSpeech && handlers.onTestSpeech() }, disabled: !speechOK },
-    '🎤 测试声音'
+    '测试声音'
   );
 
   const row1 = el(
     'div',
-    { class: 'ctl-row' },
-    toggleBtn,
+    { class: 'ctl-row voice-options' },
     el(
       'label',
       { class: 'ctl-inline' },
-      el('span', { class: 'ctl-inline-label' }, '间隔:'),
+      el('span', { class: 'ctl-inline-label' }, '播报间隔'),
       intervalInput,
       el('span', { class: 'ctl-inline-label' }, '秒')
     ),
     el(
       'label',
       { class: 'ctl-inline ctl-volume-wrap' },
-      el('span', { class: 'ctl-inline-label' }, '音量:'),
+      el('span', { class: 'ctl-inline-label' }, '音量'),
       volSlider,
       el('span', { class: 'volume-label', id: 'voice-volume-label' }, `${voiceState.volume}%`)
-    ),
-    testBtn
+    )
   );
 
   const row2 = el(
     'div',
-    { class: 'ctl-row' },
-    el('span', { class: 'ctl-inline-label' }, '播报内容:'),
+    { class: 'ctl-row voice-fields' },
+    el('h3', {}, '播报内容与顺序'),
     ...voiceState.fieldsOrder.map((k, i) =>
       renderFieldToggle(k, fieldLabels[k] || k, i, voiceState.fields, voiceState.fieldsOrder, handlers)
-    ),
-    el(
-      'span',
-      { class: 'ctl-hint' },
-      `订阅 ${subscribedSize}（行尾 🔊 列勾选）`
     )
   );
 
@@ -206,7 +187,7 @@ export function renderVoiceBar(ctx) {
   const row3 = el(
     'div',
     { class: 'ctl-row voice-schedule-row' },
-    el('span', { class: 'ctl-inline-label' }, '交易时段:'),
+    el('h3', {}, '交易时段'),
     renderVoiceScheduleToggle('enabled', '智能交易时段', smart.enabled, false, handlers.onScheduleChange),
     renderVoiceScheduleToggle('pauseLunchBreak', '午休暂停/下午恢复', smart.pauseLunchBreak, !smart.enabled, handlers.onScheduleChange),
     renderVoiceScheduleToggle('autoStopAfterClose', '收盘自动停止', smart.autoStopAfterClose, !smart.enabled, handlers.onScheduleChange),
@@ -217,10 +198,13 @@ export function renderVoiceBar(ctx) {
       handlers.onSkipUnchangedChange, '关闭后每轮都完整播报，即使现价和涨幅没有变化')
   );
 
+  container.appendChild(el('div', { class: 'section-heading' },
+    el('h2', { id: 'voice-title' }, icon('voice'), '语音播报'),
+    el('span', { class: 'ctl-hint', title: '在行情表中勾选订阅' }, `已订阅 ${subscribedSize} 项`)
+  ));
   if (!speechOK) {
     container.appendChild(el('div', { class: 'ctl-warn' }, '⚠ 当前浏览器不支持语音合成 (Web Speech API)，相关功能不可用。'));
   }
-  container.appendChild(row1);
-  container.appendChild(row2);
-  container.appendChild(row3);
+  container.append(el('div', { class: 'ctl-buttons' }, toggleBtn, testBtn), row1, row2, row3);
+  restore();
 }
