@@ -918,6 +918,26 @@ QUnit.module('kline.applyLiveQuoteToIntraday', () => {
     t.equal(out[0].avgPrice, 102);
   });
 
+  QUnit.test('stale snapshots never change even otherwise admissible auction, normal, closed or futures minutes', t => {
+    for (const [code, start, instant] of [
+      ['sh600519', '2026-12-21 09:18', '2026-12-21T09:18:10+08:00'],
+      ['sh600519', '2026-12-21 10:00', '2026-12-21T10:01:00+08:00'],
+      ['sh600519', '2026-12-21 11:30', '2026-12-21T12:01:00+08:00'],
+      ['sh600519', '2026-12-21 15:00', '2026-12-21T15:01:00+08:00'],
+      ['hk00700', '2026-12-21 10:00', '2026-12-21T10:01:00+08:00'],
+      ['usAAPL', '2026-12-21 23:00', '2026-12-21T23:01:00+08:00'],
+      ['rb0', '2026-12-21 21:29', '2026-12-21T21:30:00+08:00']
+    ]) {
+      const items = [{ ...base[0], time: parseBeijingDateTimeToChartSeconds(start) }];
+      const quote = { code, stale: true, price: 90, volume: 200, amount: 1800000 };
+      const snapshot = JSON.stringify(items);
+      t.strictEqual(applyLiveQuoteToIntraday(items, quote, new Date(instant)), items, code + ' ' + instant);
+      t.strictEqual(JSON.stringify(items), snapshot, 'all authoritative fields remain intact');
+      const healthy = applyLiveQuoteToIntraday(items, { ...quote, stale: false }, new Date(instant));
+      t.notStrictEqual(healthy, items, 'nonfailed control exercises existing merge');
+    }
+  });
+
   QUnit.test('appends point during futures night trading (21:30) and morning trading (09:10)', (t) => {
     // 21:30 Beijing time on 2026-09-02 is 13:30 UTC
     const night = new Date('2026-09-02T13:30:00.000Z');
