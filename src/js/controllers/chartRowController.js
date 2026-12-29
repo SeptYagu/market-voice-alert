@@ -20,7 +20,7 @@ import {
 import { fetchKline, fetchIntraday } from '../api.js';
 import { chartTimeToDate, getBeijingDate, getBeijingClockParts } from '../time.js';
 import { isFutureCode } from '../futures/instrument.js';
-import { isLiveTradeDate } from '../marketSession.js';
+import { hkStockStrategy, isLiveTradeDate, resolveSessionStrategy } from '../marketSession.js';
 import { formatCacheAge, intradaySourceLabel } from '../format.js';
 import { findMissingTradingDates, resolveStockChartDate } from '../tradeCalendar.js';
 
@@ -349,7 +349,10 @@ export class ChartRowManager {
     const host = document.getElementById(`${this.prefix}intraday-chart-host-${code}`);
     if (!host) return;
     try {
+      const strategy = resolveSessionStrategy(code);
       const ctl = createIntradayChart(host, {
+        getDaySessionRanges: strategy === hkStockStrategy
+          ? date => strategy.getIntradaySessionRanges(undefined, code, date) : undefined,
         theme: this.getTheme(),
         height: this.intradayHeight,
         isFuture: isFutureCode(code)
