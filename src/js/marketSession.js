@@ -376,7 +376,8 @@ export function isLiveTradeDate(selectedDate, instrument = false, now = new Date
     const session = getFuturesSession(future, now, tradingDates);
     return session.isTrading && (!selectedDate || selectedDate === session.tradingDay);
   }
-  return !selectedDate || selectedDate === getBeijingDate(now);
+  const strategy = resolveSessionStrategy(instrument);
+  return !selectedDate || selectedDate === strategy.getTradingDay(now);
 }
 
 setStrategyResolver(resolveSessionStrategy);

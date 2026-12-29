@@ -14,7 +14,7 @@ function liveQuoteBody({ price, high, low, volume, amount }) {
   fields[3] = String(price);
   fields[5] = '1808.00';
   fields[6] = String(volume);
-  fields[30] = '20260605100500';
+  fields[30] = '20260611100500'; // same day as this test's controlled market clock
   fields[31] = (price - prevClose).toFixed(2);
   fields[32] = (((price / prevClose) - 1) * 100).toFixed(2);
   fields[33] = String(high);
@@ -338,7 +338,7 @@ test('部分报价失联时分时仍重取、真实数据不被旧价覆盖，�
   const a = 'sh600519', b = 'sz000858';
   const at = m => new Date(date + 'T' + m + ':00+08:00');
   const minute = m => Date.parse(date + 'T' + m + ':00Z') / 1000;
-  let oldA = false, priceA = 99, priceB = 51, validA = [['10:00', 100]];
+  let oldA = false, priceA = 99, priceB = 51, validA = [['10:00', 100]], quoteStamp = '20261221095900';
   const reads = [];
   await page.clock.setFixedTime(at('09:59'));
   await page.route('**/api/cache/calendar/trade-dates**', route => route.fulfill({
@@ -351,7 +351,7 @@ test('部分报价失联时分时仍重取、真实数据不被旧价覆盖，�
       if (!route.request().url().includes(code)) continue;
       const f = Array(52).fill('');
       [f[1], f[2], f[3], f[4], f[5], f[6], f[30]] =
-        ['fixture', code.slice(2), price, 100, 100, 50, '20261221100100'];
+        ['fixture', code.slice(2), price, 100, 100, 50, quoteStamp];
       body.push('v_' + code + '="' + f.join('~') + '";');
     }
     return route.fulfill({ body: body.join('\n') });
@@ -385,7 +385,7 @@ test('部分报价失联时分时仍重取、真实数据不被旧价覆盖，�
   });
   const refresh = page.getByRole('button', { name: /立即刷新/ });
   await page.clock.setFixedTime(at('10:01'));
-  oldA = true; priceB = 52;
+  oldA = true; priceB = 52; quoteStamp = '20261221100100';
   await refresh.click();
   await expect(rowA).toHaveAttribute('data-stale', 'true');
   await expect(rowB.locator('[data-field="price"]')).toHaveText('52.00');
@@ -400,13 +400,13 @@ test('部分报价失联时分时仍重取、真实数据不被旧价覆盖，�
   expect(await observed(a)).toEqual([[minute('10:00'), 100]]);
   await page.clock.setFixedTime(at('10:02'));
   validA = [['10:00', 100], ['10:01', 102]];
-  priceB = 53;
+  priceB = 53; quoteStamp = '20261221100200';
   const before = reads.filter(code => code === a).length;
   await refresh.click();
   await expect.poll(() => reads.filter(code => code === a).length).toBeGreaterThan(before);
   await expect.poll(() => observed(a)).toEqual([[minute('10:00'), 100], [minute('10:01'), 102]]);
   await expect.poll(async () => (await observed(b)).at(-1)).toEqual([minute('10:02'), 53]);
-  oldA = false; priceA = 101;
+  oldA = false; priceA = 101; quoteStamp = '20261221100300';
   await page.clock.setFixedTime(at('10:03'));
   await refresh.click();
   await expect(rowA.locator('[data-field="price"]')).toHaveText('101.00');
