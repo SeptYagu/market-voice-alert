@@ -75,3 +75,37 @@ test('skip-unchanged toggle sits in the schedule row, controls repeats and persi
     .filter({ hasText: '相同报价不重复播报' });
   await expect(afterReload.locator('input')).not.toBeChecked();
 });
+
+test('an opening auction repeats the mainland quote, not an unchanged futures subscription', async ({ page }) => {
+  await page.clock.install({ time: new Date('2026-09-09T09:22:00+08:00') });
+  await clearLocalStorage(page); await setupApiMocks(page); await stubNotification(page);
+  await page.addInitScript(() => { window.Worker = undefined; });
+  await page.goto('/');
+  await expect.poll(() => page.evaluate(async () => {
+    const { state } = (await import('/src/js/app.js'))._internal();
+    return !state.loading && state.tradingDates.length > 0;
+  })).toBe(true);
+  await page.evaluate(async () => {
+    const { state } = (await import('/src/js/app.js'))._internal();
+    const tts = await import('/src/js/tts.js');
+    state.autoRefreshEnabled = false;
+    state.tradingDates = ['2026-09-09'];
+    state.subscribed = new Set(['sh603533', 'rb0']);
+    state.quotes = new Map([
+      ['sh603533', { code: 'sh603533', name: '竞价样例', price: 2181, changePercent: 1 }],
+      ['rb0', { code: 'rb0', name: '期货样例', price: 3137, changePercent: 1 }]
+    ]);
+    window.auctionSpeech = [];
+    tts.setSpeechAdapter({ speak(u) { window.auctionSpeech.push(u.text); u.onend?.(); }, cancel() {} });
+  });
+  await expect(page.locator('#voice-bar .voice-schedule-row .schedule-toggle').filter({ hasText: '相同报价不重复播报' }).locator('input')).toBeChecked();
+  await page.getByRole('button', { name: /启用定时语音播报/ }).click();
+  const countPrice = price => page.evaluate(p => window.auctionSpeech.filter(text => text.includes(p)).length, price);
+  await expect.poll(() => countPrice('3137')).toBe(1);
+  await page.clock.runFor(12000);
+  expect(await countPrice('2181')).toBeGreaterThan(1);
+  expect(await countPrice('3137')).toBe(1);
+  await page.evaluate(async () => { (await import('/src/js/app.js'))._internal().state.quotes.get('rb0').price = 3139; });
+  await page.clock.runFor(6000);
+  expect(await countPrice('3139')).toBe(1);
+});

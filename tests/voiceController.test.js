@@ -27,6 +27,32 @@ function harness(codes = ['sh600000'], overrides = {}) {
 }
 
 QUnit.module('Production voice controller', () => {
+
+  QUnit.test('unchanged speech is forced only for the mainland auction in a mixed subscription', assert => {
+    const codes = ['sh603533', 'rb0', 'gl_GC', 'hk00700', 'usAAPL'];
+    const h = harness(codes);
+    h.configure({ skipUnchanged: true, smartSchedule: { enabled: false } });
+    const tick = () => {
+      h.controller.speakSubscribed();
+      return h.spoken.splice(0).map(text => text.split('，')[0]);
+    };
+    h.at('2026-09-09T09:19:59+08:00');
+    assert.deepEqual(tick(), codes);
+    assert.deepEqual(tick(), []);
+    h.at('2026-09-09T09:20:00+08:00');
+    assert.deepEqual(tick(), [codes[0]], 'only mainland auction repeats');
+    h.quotes.get('rb0').price = 11;
+    assert.deepEqual(tick(), [codes[0], 'rb0'], 'changed futures still speak');
+    h.at('2026-09-09T09:24:59+08:00');
+    assert.deepEqual(tick(), [codes[0]]);
+    h.at('2026-09-09T09:25:00+08:00');
+    assert.deepEqual(tick(), []);
+    h.at('2026-09-12T09:22:00+08:00');
+    assert.deepEqual(tick(), [], 'no mainland auction on a closed day, even with smart timing off');
+    h.configure({ skipUnchanged: false });
+    assert.deepEqual(tick(), codes, 'explicit opt-out still repeats all');
+    h.controller.stop();
+  });
   QUnit.test('failed Worker postMessage terminates worker before fallback and stop clears queue', assert => {
     let terminated = 0, cancelled = 0;
     const scheduled = new Set();

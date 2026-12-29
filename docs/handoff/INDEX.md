@@ -1,5 +1,7 @@
 # 交接文档索引 (Handoff Index)
 
+- [2026-12-29 集合竞价保播仅限正在竞价的内地标的](2026-12-29-auction-voice-asset-scope-handoff.md)
+
 - [2026-12-28 极窄屏及侧栏临界宽度名称换行](2026-12-28-compact-quote-name-handoff.md)
 
 - [2026-12-28 港美开市期间的共享行情轮询](2026-12-28-foreign-quote-schedule-handoff.md)
