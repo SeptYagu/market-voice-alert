@@ -731,7 +731,8 @@ export function createIntradayChart(container, opts = {}) {
     const firstTime = arr.find((it) => Number.isFinite(Number(it && it.time)))?.time;
     const date = chartSecondsToDate(firstTime);
 
-    const hasNonStockHours = arr.some((it) => {
+    const dayRanges = date && opts.getDaySessionRanges?.(date);
+    const hasNonStockHours = !dayRanges && arr.some((it) => {
       if (!it || !Number.isFinite(Number(it.time))) return false;
       const hhmm = chartSecondsToTime(it.time);
       if (!hhmm) return false;
@@ -743,13 +744,7 @@ export function createIntradayChart(container, opts = {}) {
     const isFutureTimeline = opts.isFuture === true || hasNonStockHours;
     const timeline = [];
     if (date && !isFutureTimeline) {
-      for (const [startHour, startMinute, endHour, endMinute] of [
-        [9, 15, 9, 25],
-        [9, 30, 11, 30],
-        [13, 0, 15, 0]
-      ]) {
-        const start = startHour * 60 + startMinute;
-        const end = endHour * 60 + endMinute;
+      for (const [start, end] of dayRanges || [[555, 565], [570, 690], [780, 900]]) {
         for (let minute = start; minute <= end; minute++) {
           const hh = String(Math.floor(minute / 60)).padStart(2, '0');
           const mm = String(minute % 60).padStart(2, '0');
@@ -758,7 +753,11 @@ export function createIntradayChart(container, opts = {}) {
         }
       }
     }
-    const displayTimes = (!isFutureTimeline && timeline.length) ? timeline : [...byTime.keys()].sort((a, b) => a - b);
+    // Ranges supply whitespace only; keep every reported observation (including
+    // a source that labels the first afternoon trade at 13:00, not 13:01).
+    const displayTimes = dayRanges
+      ? [...new Set([...timeline, ...byTime.keys()])].sort((a, b) => a - b)
+      : (timeline.length ? timeline : [...byTime.keys()].sort((a, b) => a - b));
     currentDisplayTimes = displayTimes;
     lastDisplayCount = displayTimes.length;
     const averageByTime = new Map();

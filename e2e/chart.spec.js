@@ -284,3 +284,46 @@ test.describe('K 线图展开', () => {
     await expect(page.locator('#intraday-chart-host-rb2510')).toBeVisible();
   });
 });
+
+
+test('监控行展开港股历史半日：午前最后 30 分钟也进入画布，不把空位算成交量', async ({ page }) => {
+  await clearLocalStorage(page);
+  await setupApiMocks(page);
+  await page.clock.setFixedTime(new Date('2026-12-25T08:00:00+08:00'));
+  const date = '2026-12-24';
+  const code = 'hk00700';
+  const midnight = Date.parse(date + 'T00:00:00Z') / 1000;
+  const items = Array.from({ length: 151 }, (_, n) => ({
+    time: midnight + (570 + n) * 60, close: 100 + n / 100, preClose: 100, volume: 1 + n
+  })).filter((_, i) => i !== 20);
+  await page.route('**/api/cache/calendar/trade-dates**', route => route.fulfill({
+    json: { ok: true, data: { dates: [date] } }
+  }));
+  await page.route('**/api/tencent**', route => {
+    const f = Array(52).fill('');
+    [f[1], f[2], f[3], f[4], f[5], f[6], f[30]] = ['fixture', '00700', 100, 100, 100, 33, '20261224120000'];
+    return route.fulfill({ body: 'v_r_hk00700="' + f.join('~') + '";' });
+  });
+  await page.route('**/api/cache/kline**', route => route.fulfill({ json: { ok: true, data: {
+    code, name: 'fixture', items: [{ time: date, open: 100, high: 102, low: 99, close: 101, volume: 100 }]
+  } } }));
+  await page.route('**/api/cache/intraday**', route => {
+    const requested = new URL(route.request().url()).searchParams.get('date');
+    return route.fulfill({ json: { ok: true, data: { code, date: requested, items: requested === date ? items : [] } } });
+  });
+  await page.goto('/');
+  await page.fill('#code-input', code);
+  await page.press('#code-input', 'Enter');
+  const row = page.locator('tr[data-code="hk00700"]');
+  await expect(row.locator('[data-field="price"]')).toHaveText('100.00');
+  await expect.poll(() => page.evaluate(async () => (await import('/src/js/app.js'))._internal().state.tradingDates)).toContain(date);
+  await row.locator('td.code').click();
+  await expect(page.locator('#intraday-status-hk00700')).toContainText('150 点');
+  await expect(page.locator('#intraday-chart-host-hk00700 canvas').first()).toBeVisible();
+  const represented = await page.evaluate(async () => {
+    const ctl = (await import('/src/js/app.js')).monitorChartMgr.intradayCtlMap.get('hk00700');
+    return { slots: ctl._getDisplayTimes().length,
+      bars: ctl._getDisplayVolumeData().filter(p => Number.isFinite(p.value)).map(p => [p.time, p.value]) };
+  });
+  expect(represented).toEqual({ slots: 151, bars: items.map(p => [p.time, p.volume]) });
+});

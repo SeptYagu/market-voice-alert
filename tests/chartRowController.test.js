@@ -542,3 +542,34 @@ QUnit.module('ChartRowManager', () => {
     }
   });
 });
+
+
+QUnit.test('港股分时保留实际分钟、按历史半日或全日留白，不套用内地时间轴', t => {
+  const host = document.createElement('div');
+  host.id = 'intraday-chart-host-hk00700';
+  document.body.appendChild(host);
+  const mgr = new ChartRowManager({ hasIntraday: true, getChartInstances: () => new Map() });
+  try {
+    mgr.mountIntradayChart('hk00700');
+    const ctl = mgr.intradayCtlMap.get('hk00700');
+    const range = (a, b) => Array.from({ length: b - a + 1 }, (_, n) => a + n);
+    const morning = range(570, 720);
+    const normal = [...morning, ...range(781, 960)];
+    for (const [date, minutes, expectedSlots] of [
+      ['2026-12-24', morning, 151], ['2026-12-24', morning.filter(m => m !== 705), 151],
+      ['2026-12-22', range(570, 705), 331], ['2026-12-22', normal.filter(m => m <= 904), 331],
+      ['2026-12-22', normal.filter(m => m <= 905), 331], ['2026-12-22', normal, 331],
+      ['2026-12-22', [...morning, 780, 781], 332]
+    ]) {
+      const midnight = Date.parse(date + 'T00:00:00Z') / 1000; // encoded Beijing chart seconds
+      const items = minutes.map(m => ({ time: midnight + m * 60, close: 100 + m / 100, volume: m, preClose: 100 }));
+      ctl.setData(items);
+      t.equal(ctl._getDisplayTimes().length, expectedSlots, date + ' full session grid');
+      t.deepEqual(ctl._getDisplayVolumeData().filter(p => Number.isFinite(p.value)).map(p => [p.time, p.value]),
+        items.map(p => [p.time, p.volume]), date + ' every and only actual minute');
+    }
+  } finally {
+    mgr.intradayCtlMap.get('hk00700')?.destroy();
+    host.remove();
+  }
+});
