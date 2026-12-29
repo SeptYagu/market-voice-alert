@@ -380,14 +380,20 @@ const state = {
 
 
 function resolveInitialTradeDate(code, data) {
+  const now = new Date();
   const dates = state.tradingDates || state.limitUp.tradingDates || [];
-  const today = getBeijingDate();
-  const latestTrading = resolveStockChartDate(dates);
-  const q = state.quotes.get(code);
-  if (isFutureCode(code)) return getFuturesSession(code, new Date(), dates).tradingDay;
-  if (q && q.tradingDay && q.tradingDay <= latestTrading) return q.tradingDay;
+  if (isFutureCode(code)) return getFuturesSession(code, now, dates).tradingDay;
   const lastBarDate = data && data.items ? getLastKlineDate(data.items) : '';
-  return latestTrading || lastBarDate || today;
+  const strategy = resolveSessionStrategy(code);
+  if (strategy === hkStockStrategy || strategy === usStockStrategy) {
+    const marketDay = strategy.getTradingDay(now);
+    // On exchange-local holidays or before opening, keep the newest actual bar.
+    return strategy.isTradingNow(now) || !lastBarDate || lastBarDate > marketDay ? marketDay : lastBarDate;
+  }
+  const latestTrading = resolveStockChartDate(dates, now);
+  const q = state.quotes.get(code);
+  if (q && q.tradingDay && q.tradingDay <= latestTrading) return q.tradingDay;
+  return latestTrading || lastBarDate || getBeijingDate(now);
 }
 
 export const monitorChartMgr = new ChartRowManager({
@@ -696,6 +702,11 @@ function updateChartStatusForCode(code, statusEl) {
 
 function isLatestKlineDate(inst, date) {
   if (!date) return false;
+  const strategy = resolveSessionStrategy(inst?.klineData?.code || inst?.code);
+  if (strategy === hkStockStrategy || strategy === usStockStrategy) {
+    return date === strategy.getTradingDay(new Date()) ||
+      getLastKlineDate(inst?.klineData?.items) === date;
+  }
   if (isLimitUpDateToday(date)) return true;
   if (!inst || !inst.klineData || !Array.isArray(inst.klineData.items)) return false;
   return getLastKlineDate(inst.klineData.items) === date;
@@ -1293,12 +1304,20 @@ async function refreshLiveIntradayForCode(code, isLimitUp = false) {
   const inst = mgr.getInst(code);
   // A chart opened before auction follows the new session unless the user
   // explicitly selected a historical bar. Limit-up dates belong to its page.
-  const targetDate = inst && !isLimitUp && !isFutureCode(code) && !inst.manualTradeDate
-    ? resolveStockChartDate(state.tradingDates) : inst?.selectedTradeDate;
+  const now = new Date();
+  let targetDate = inst?.selectedTradeDate;
+  if (inst && !isLimitUp && !isFutureCode(code) && !inst.manualTradeDate) {
+    const strategy = resolveSessionStrategy(code);
+    if (strategy === hkStockStrategy || strategy === usStockStrategy) {
+      if (strategy.isTradingNow(now)) targetDate = strategy.getTradingDay(now);
+    } else {
+      targetDate = resolveStockChartDate(state.tradingDates, now);
+    }
+  }
   if (
     !inst ||
     inst.intradayRefreshing ||
-    !isLiveTradeDate(targetDate, code, new Date(), state.tradingDates) ||
+    !isLiveTradeDate(targetDate, code, now, state.tradingDates) ||
     Date.now() - inst.intradayLastFetchAt < 10000
   ) return;
   inst.intradayRefreshing = true;

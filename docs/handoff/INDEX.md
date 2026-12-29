@@ -1,5 +1,7 @@
 # 交接文档索引 (Handoff Index)
 
+- [2026-12-29 港美与明确报价时标的分时归属](2026-12-29-exchange-intraday-ownership-handoff.md)
+
 - [2026-12-29 失联报价的分时隔离](2026-12-29-stale-quote-intraday-handoff.md)
 
 - [2026-12-29 港股分时真实分钟与半日横轴](2026-12-29-hk-intraday-display-handoff.md)

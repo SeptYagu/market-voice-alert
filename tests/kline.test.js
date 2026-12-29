@@ -929,7 +929,8 @@ QUnit.module('kline.applyLiveQuoteToIntraday', () => {
       ['rb0', '2026-12-21 21:29', '2026-12-21T21:30:00+08:00']
     ]) {
       const items = [{ ...base[0], time: parseBeijingDateTimeToChartSeconds(start) }];
-      const quote = { code, stale: true, price: 90, volume: 200, amount: 1800000 };
+      const updateTime = code.startsWith('hk') ? '20261221100100' : code.startsWith('us') ? '20261221100100' : '';
+      const quote = { code, stale: true, price: 90, volume: 200, amount: 1800000, source: 'tencent', updateTime };
       const snapshot = JSON.stringify(items);
       t.strictEqual(applyLiveQuoteToIntraday(items, quote, new Date(instant)), items, code + ' ' + instant);
       t.strictEqual(JSON.stringify(items), snapshot, 'all authoritative fields remain intact');

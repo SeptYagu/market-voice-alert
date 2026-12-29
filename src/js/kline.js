@@ -1,6 +1,6 @@
 import { normalizeCode, toEastmoneySecId, inferAssetType, ASSET_TYPES } from './parser.js';
 import { isFutureCode } from './futures/instrument.js';
-import { isFuturesMarketOpen, resolveSessionStrategy } from './marketSession.js';
+import { isFuturesMarketOpen, isUsDaylightSavingTime, resolveSessionStrategy } from './marketSession.js';
 import {
   parseBeijingDateTimeToChartSeconds,
   parseTencentMinuteToChartSeconds,
@@ -801,6 +801,13 @@ function _correctLastIntradayPoint(items, quote, nowMinute, now = new Date()) {
   return [...items.slice(0, -1), corrected];
 }
 
+function _quoteMatchesMinute(quote, wallSeconds) {
+  if (typeof quote.updateTime !== 'string' || !/^\d{12}[0-5]\d$/.test(quote.updateTime) || !Number.isFinite(wallSeconds)) return false;
+  const wall = new Date(wallSeconds * 1000);
+  return Number.isFinite(wall.getTime()) &&
+    quote.updateTime.slice(0, 12) === wall.toISOString().slice(0, 16).replace(/\D/g, '');
+}
+
 export function applyLiveQuoteToIntraday(items, quote, now = new Date(), isFuture = false, tradingDates = []) {
   if (!Array.isArray(items) || !items.length || !quote || typeof quote !== 'object') return items;
   // A failed quote may be retained for the table, but cannot establish a minute price.
@@ -809,22 +816,41 @@ export function applyLiveQuoteToIntraday(items, quote, now = new Date(), isFutur
   const price = _positiveNumber(quote.price);
   if (!price) return items;
   const isFut = isFuture || quote.type === 'future' || quote.type === 'futures_global' || quote.isFuture || (quote.code && isFutureCode(quote.code));
+  const time = getBeijingMinuteChartSeconds(now);
+  if (!Number.isFinite(time)) return items;
+  const last = items[items.length - 1];
+  const lastTime = Number(last && last.time);
   if (isFut) {
     if (!isFuturesMarketOpen(now, tradingDates, quote.code ? [quote.code] : [])) return items;
   } else {
-    const isAStock = quote.code
-      ? inferAssetType(String(quote.code)) === ASSET_TYPES.STOCK_CN
-      : (!quote.type || quote.type === 'stock');
-    const parts = getBeijingClockParts(now);
-    if (!_isTradingMinute(parts, isAStock)) {
-      return _correctLastIntradayPoint(items, quote, getBeijingMinuteChartSeconds(now), now);
+    const strategy = resolveSessionStrategy(quote.code);
+    const foreign = strategy.assetType === ASSET_TYPES.STOCK_HK || strategy.assetType === ASSET_TYPES.STOCK_US;
+    const stamped = Boolean(quote.updateTime);
+    if (foreign) {
+      // Tencent reports exchange-local time. Without that source timestamp
+      // (e.g. Eastmoney fallback), keep the authoritative minute feed only.
+      if (quote.source !== 'tencent' || !Number.isFinite(lastTime) || !strategy.isTradingNow(now) ||
+          strategy.getTradingDay(lastTime) !== strategy.getTradingDay(now)) return items;
+      const offset = strategy.assetType === ASSET_TYPES.STOCK_US
+        ? (isUsDaylightSavingTime(now) ? 12 : 13) * 3600 : 0;
+      if (!_quoteMatchesMinute(quote, time - offset)) return items;
+    } else {
+      const isAStock = quote.code
+        ? inferAssetType(String(quote.code)) === ASSET_TYPES.STOCK_CN
+        : (!quote.type || quote.type === 'stock');
+      const trading = _isTradingMinute(getBeijingClockParts(now), isAStock);
+      // A received quote's explicit timestamp cannot be relabelled as a
+      // different minute. Preserve the established untimed domestic fallback.
+      const tradingDate = quote.tradingDay || quote.date || quote.quoteDate;
+      if (tradingDate && String(tradingDate).replace(/-/g, '') !== getBeijingDate(now).replace(/-/g, '')) return items;
+      if (stamped && (!_quoteMatchesMinute(quote, trading ? time : lastTime) ||
+          quote.updateTime.slice(0, 8) !== getBeijingDate(now).replace(/-/g, ''))) return items;
+      if (!trading) {
+        return _correctLastIntradayPoint(items, quote, time, now);
+      }
     }
   }
-  const time = getBeijingMinuteChartSeconds(now);
-  if (!Number.isFinite(time)) return items;
 
-  const last = items[items.length - 1];
-  const lastTime = Number(last && last.time);
   if (Number.isFinite(lastTime) && time < lastTime) return items;
   const sameMinute = lastTime === time;
   const priorItems = sameMinute ? items.slice(0, -1) : items;
