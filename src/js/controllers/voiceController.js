@@ -1,3 +1,4 @@
+import { ASSET_TYPES, inferAssetType } from '../parser.js';
 import { decideVoiceSchedule } from '../services/voiceSchedule.js';
 import { formatQuoteSpeech, formatQuoteSpeechDelta, buildQuoteSpeechSegments } from '../tts.js';
 import { getBeijingClockParts, getBeijingDate } from '../time.js';
@@ -26,17 +27,15 @@ export function createVoiceController({ getSettings, saveSettings, getCodes, get
     runningInterval = null;
   }
 
-  function speakCodes(codes, { manual = false, full = false } = {}) {
+  function speakCodes(codes, { manual = false, full = false, session } = {}) {
     if (!speech.supported()) return;
     const settings = getSettings();
     // "Same quote is not repeated" is the default and can be switched off from the
     // voice bar. `full` is the one-off path (manual test broadcast, closing snapshot):
     // it always announces the selected fields, even when nothing changed.
-    const parts = getBeijingClockParts(clock());
-    const min = parts.hour * 60 + parts.minute;
-    // 09:20 - 09:25 开盘集合竞价不可撤单博弈期，强制按间隔全量播报（不受 skipUnchanged 约束）
-    const isAuctionGuaranteedWindow = min >= 9 * 60 + 20 && min < 9 * 60 + 25;
-    const dedupe = !manual && !full && !isAuctionGuaranteedWindow && settings.skipUnchanged !== false;
+    const parts = session === 'opening-auction' ? getBeijingClockParts(clock()) : null;
+    const auctionWindow = parts?.hour === 9 && parts.minute >= 20 && parts.minute < 25;
+    const dedupe = !manual && !full && settings.skipUnchanged !== false;
     for (const code of codes) {
       const quote = getQuotes().get(code);
       // Manual test playback is explicitly requested; automatic current-market
@@ -45,7 +44,8 @@ export function createVoiceController({ getSettings, saveSettings, getCodes, get
       // The full formatter is required when dedup is off: the delta variant needs a
       // changed price/percent and would stay silent for a name-only field selection.
       let result;
-      if (dedupe) {
+      // The 09:20–09:25 repeat belongs to the mainland opening auction, not to other markets.
+      if (dedupe && !(auctionWindow && inferAssetType(code) === ASSET_TYPES.STOCK_CN)) {
         result = formatQuoteSpeechDelta(quote, memory.get(code), settings.fields, settings.fieldsOrder);
       } else {
         const canSeedBaseline = !full && settings.skipUnchanged !== false;
@@ -78,7 +78,8 @@ export function createVoiceController({ getSettings, saveSettings, getCodes, get
 
   function speakSubscribed() {
     if (!getSettings().enabled) return;
-    speakCodes(decision().eligibleCodes);
+    const { eligibleCodes, session } = decision();
+    speakCodes(eligibleCodes, { session });
   }
 
   function startTimer() {
