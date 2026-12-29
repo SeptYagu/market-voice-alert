@@ -803,6 +803,9 @@ function _correctLastIntradayPoint(items, quote, nowMinute, now = new Date()) {
 
 export function applyLiveQuoteToIntraday(items, quote, now = new Date(), isFuture = false, tradingDates = []) {
   if (!Array.isArray(items) || !items.length || !quote || typeof quote !== 'object') return items;
+  // A failed quote may be retained for the table, but cannot establish a minute price.
+  // Keep both live merges and post-fetch reconciliation from overwriting real data.
+  if (quote.stale === true) return items;
   const price = _positiveNumber(quote.price);
   if (!price) return items;
   const isFut = isFuture || quote.type === 'future' || quote.type === 'futures_global' || quote.isFuture || (quote.code && isFutureCode(quote.code));

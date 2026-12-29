@@ -327,3 +327,89 @@ test('监控行展开港股历史半日：午前最后 30 分钟也进入画布�
   });
   expect(represented).toEqual({ slots: 151, bars: items.map(p => [p.time, p.volume]) });
 });
+
+
+test('部分报价失联时分时仍重取、真实数据不被旧价覆盖，恢复后继续更新', async ({ page }) => {
+  await clearLocalStorage(page);
+  await stubWebSpeech(page);
+  await stubNotification(page);
+  await setupApiMocks(page);
+  const date = '2026-12-21';
+  const a = 'sh600519', b = 'sz000858';
+  const at = m => new Date(date + 'T' + m + ':00+08:00');
+  const minute = m => Date.parse(date + 'T' + m + ':00Z') / 1000;
+  let oldA = false, priceA = 99, priceB = 51, validA = [['10:00', 100]];
+  const reads = [];
+  await page.clock.setFixedTime(at('09:59'));
+  await page.route('**/api/cache/calendar/trade-dates**', route => route.fulfill({
+    json: { ok: true, data: { dates: [date] } }
+  }));
+  await page.route('**/api/tencent**', route => {
+    const body = [];
+    for (const [code, price] of [[a, priceA], [b, priceB]]) {
+      if (code === a && oldA) continue;
+      if (!route.request().url().includes(code)) continue;
+      const f = Array(52).fill('');
+      [f[1], f[2], f[3], f[4], f[5], f[6], f[30]] =
+        ['fixture', code.slice(2), price, 100, 100, 50, '20261221100100'];
+      body.push('v_' + code + '="' + f.join('~') + '";');
+    }
+    return route.fulfill({ body: body.join('\n') });
+  });
+  await page.route('**/api/eastmoney/qt/**', route => route.fulfill({ status: 502 }));
+  await page.route('**/api/cache/kline**', route => {
+    const code = new URL(route.request().url()).searchParams.get('code');
+    return route.fulfill({ json: { ok: true, data: {
+      code, name: 'fixture', items: [{ time: date, open: 100, high: 102, low: 99, close: 101, volume: 100 }]
+    } } });
+  });
+  await page.route('**/api/cache/intraday**', route => {
+    const url = new URL(route.request().url());
+    const code = url.searchParams.get('code');
+    reads.push(code);
+    const bars = (code === a ? validA : [['10:00', 51]])
+      .map(([m, close]) => ({ time: minute(m), open: close, high: close, low: close, close, preClose: 100, volume: 10 }));
+    return route.fulfill({ json: { ok: true, data: { code, date, items: bars } } });
+  });
+  await page.goto('/');
+  await page.fill('#code-input', a + ',' + b);
+  await page.press('#code-input', 'Enter');
+  const rowA = page.locator('tr[data-code="' + a + '"]');
+  const rowB = page.locator('tr[data-code="' + b + '"]');
+  await expect(rowA.locator('[data-field="price"]')).toHaveText('99.00');
+  await expect(rowB.locator('[data-field="price"]')).toHaveText('51.00');
+  await page.evaluate(async () => {
+    const app = (await import('/src/js/app.js'))._internal();
+    app.state.autoRefreshEnabled = false;
+    app.monitorCtrl.stopTimer();
+  });
+  const refresh = page.getByRole('button', { name: /立即刷新/ });
+  await page.clock.setFixedTime(at('10:01'));
+  oldA = true; priceB = 52;
+  await refresh.click();
+  await expect(rowA).toHaveAttribute('data-stale', 'true');
+  await expect(rowB.locator('[data-field="price"]')).toHaveText('52.00');
+  await rowA.locator('td.code').click();
+  await rowB.locator('td.code').click();
+  await expect(page.locator('#intraday-status-' + a)).toContainText('点');
+  await expect(page.locator('#intraday-status-' + b)).toContainText('点');
+  const observed = code => page.evaluate(async code => {
+    const { monitorChartMgr } = await import('/src/js/app.js');
+    return monitorChartMgr.getInst(code).intradayData.items.map(p => [p.time, p.close]);
+  }, code);
+  expect(await observed(a)).toEqual([[minute('10:00'), 100]]);
+  await page.clock.setFixedTime(at('10:02'));
+  validA = [['10:00', 100], ['10:01', 102]];
+  priceB = 53;
+  const before = reads.filter(code => code === a).length;
+  await refresh.click();
+  await expect.poll(() => reads.filter(code => code === a).length).toBeGreaterThan(before);
+  await expect.poll(() => observed(a)).toEqual([[minute('10:00'), 100], [minute('10:01'), 102]]);
+  await expect.poll(async () => (await observed(b)).at(-1)).toEqual([minute('10:02'), 53]);
+  oldA = false; priceA = 101;
+  await page.clock.setFixedTime(at('10:03'));
+  await refresh.click();
+  await expect(rowA.locator('[data-field="price"]')).toHaveText('101.00');
+  await expect(rowA).not.toHaveAttribute('data-stale', 'true');
+  await expect.poll(() => observed(a)).toEqual([[minute('10:00'), 100], [minute('10:01'), 102], [minute('10:03'), 101]]);
+});

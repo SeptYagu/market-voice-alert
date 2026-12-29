@@ -1,5 +1,7 @@
 import { fetchQuotes } from '../src/js/api.js';
 import { parseEastmoney } from '../src/js/parser.js';
+import { ChartRowManager, applyLiveQuoteToIntradayChart } from '../src/js/controllers/chartRowController.js';
+import { parseBeijingDateTimeToChartSeconds } from '../src/js/time.js';
 import { createMonitorController } from '../src/js/controllers/monitorController.js';
 import { createVoiceController } from '../src/js/controllers/voiceController.js';
 import { evaluateAlerts } from '../src/js/alert.js';
@@ -183,6 +185,43 @@ QUnit.module('Quote freshness across real callers', hooks => {
     started[2]?.onend();
     assert.strictEqual(started.length, 3);
     voice.stop();
+  });
+
+  QUnit.test('an old failed quote cannot write any intraday bar, while other codes still advance', async assert => {
+    const { state, monitor, clock, tick } = monitorFixture();
+    const date = '2026-09-09';
+    const base = code => [{ time: parseBeijingDateTimeToChartSeconds(date + ' 09:59'), close: code === A ? 10.9 : 11,
+      preClose: 10, high: 11, low: 10.5, volume: 20 }];
+    const instances = new Map(codes.map(code => [code, { code, selectedTradeDate: date, intradayData: { items: base(code) } }]));
+    const mgr = new ChartRowManager({ hasIntraday: true, getChartInstances: () => instances });
+    const chartWrites = [];
+    const ctl = { updatePoint: point => chartWrites.push(point) };
+    for (const code of codes) mgr.intradayCtlMap.set(code, ctl);
+    stubProviders(1080, 1100);
+    await monitor.refresh();
+    stubProviders('-', 1110);
+    await monitor.refresh();
+    const old = state.quotes.get(A);
+    const healthy = state.quotes.get(B);
+    assert.true(old.stale);
+    assert.false(healthy.stale);
+    const before = instances.get(A).intradayData;
+    assert.false(mgr.applyLiveQuoteToIntraday(A, old, clock()), 'no old point appended');
+    assert.strictEqual(instances.get(A).intradayData, before);
+    assert.strictEqual(chartWrites.length, 0);
+    assert.true(mgr.applyLiveQuoteToIntraday(B, healthy, clock()), 'healthy concurrent symbol still appends');
+    assert.strictEqual(chartWrites[0].close, 11.1);
+
+    const lunch = new Date(date + 'T12:15:00+08:00');
+    assert.false(applyLiveQuoteToIntradayChart(ctl, instances.get(A), old, lunch), 'no old price overwrites last known real bar at lunch');
+    assert.strictEqual(instances.get(A).intradayData, before);
+    assert.strictEqual(chartWrites.length, 1);
+    for (let i = 0; i < 12; i++) tick();
+    stubProviders(1095, 1120);
+    await monitor.refresh();
+    assert.true(mgr.applyLiveQuoteToIntraday(A, state.quotes.get(A), clock()), 'recovered quote resumes its normal minute merge');
+    assert.deepEqual(instances.get(A).intradayData.items.map(p => [p.time, p.close]),
+      [[before.items[0].time, 10.9], [parseBeijingDateTimeToChartSeconds(date + ' 10:01'), 10.95]]);
   });
 
   QUnit.test('stale marker changes on the very same rendered row and clears on recovery', assert => {
