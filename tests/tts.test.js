@@ -471,6 +471,44 @@ QUnit.module('tts.speak/cancel', (hooks) => {
     t.false(_internal().hasSafetyTimer());
   });
 
+  QUnit.test('subscription cancellation removes both kinds for missing codes atomically, retaining other speech', t => {
+    const events = [];
+    const add = (text, code, priority) => speak(text, { code, priority, onSpoken: reason => events.push([text, reason]) });
+    add('current B', 'B');
+    add('quote A', 'A');
+    add('quote C', 'C');
+    add('alert A', 'A', 'high');
+    add('alert C', 'C', 'high');
+    add('alert B', 'B', 'high');
+    add('uncoded');
+    cancel('all', item => item.code && item.code !== 'B');
+    t.equal(adapter.cancelCount, 0);
+    t.deepEqual(events, [['alert C', 'canceled'], ['alert A', 'canceled'], ['quote A', 'canceled'], ['quote C', 'canceled']]);
+    for (let i = 0; i < 3; i++) adapter.calls[i]?.onend();
+    t.deepEqual(adapter.calls.map(u => u.text), ['current B', 'alert B', 'uncoded']);
+    t.deepEqual(events.slice(4), [['current B', 'end'], ['alert B', 'end'], ['uncoded', 'end']]);
+  });
+
+  QUnit.test('removing the active symbol stops only it and ignores the canceled completion after resubscribe', t => {
+    const events = [];
+    const add = (text, code, priority) => speak(text, { code, priority, onSpoken: reason => events.push([text, reason]) });
+    add('current A', 'A');
+    add('alert A', 'A', 'high');
+    add('quote B', 'B');
+    const old = adapter.calls[0];
+    adapter.cancel = () => { adapter.cancelCount++; old.onerror(); };
+    cancel('all', item => item.code === 'A');
+    t.equal(adapter.cancelCount, 1);
+    t.deepEqual(adapter.calls.map(u => u.text), ['current A', 'quote B']);
+    add('fresh A', 'A');
+    old.onend();
+    old.onerror();
+    adapter.calls[1]?.onend();
+    adapter.calls[2]?.onend();
+    t.deepEqual(adapter.calls.map(u => u.text), ['current A', 'quote B', 'fresh A']);
+    t.deepEqual(events, [['current A', 'canceled'], ['alert A', 'canceled'], ['quote B', 'end'], ['fresh A', 'end']]);
+  });
+
   QUnit.test('queue does not exceed MAX_QUEUE_SIZE under heavy load', (t) => {
     cancel();
     for (let i = 0; i < 70; i++) {

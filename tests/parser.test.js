@@ -96,6 +96,35 @@ QUnit.module('parser.parseTencent', () => {
     t.strictEqual(list[0].volumeRatio, undefined, 'missing volumeRatio returns undefined (renders as -)');
   });
 
+  QUnit.test('missing Tencent percentage derives from current price and valid previous close', t => {
+    for (const prefix of ['sh600001', 'r_hk00001', 'usTEST']) {
+      const f = Array(60).fill('');
+      f[1] = 'fixture';
+      f[3] = '103';
+      f[4] = '100';
+      f[31] = '3';
+      for (const missing of ['', ' ', '-', 'NaN', 'Infinity']) {
+        f[32] = missing;
+        const [up] = parseTencent('v_' + prefix + '="' + f.join('~') + '";');
+        t.strictEqual(up.changePercent, 3, prefix + ' missing ' + missing);
+      }
+      f[32] = '-';
+      f[3] = '97.12';
+      t.strictEqual(parseTencent('v_' + prefix + '="' + f.join('~') + '";')[0].changePercent, -2.88);
+      f[3] = '103';
+      f[32] = '0';
+      t.strictEqual(parseTencent('v_' + prefix + '="' + f.join('~') + '";')[0].changePercent, 0,
+        'valid reported zero remains authoritative');
+      f[32] = '2.89';
+      t.strictEqual(parseTencent('v_' + prefix + '="' + f.join('~') + '";')[0].changePercent, 2.89,
+        'do not recalculate a valid upstream percentage');
+      f[32] = '-';
+      f[4] = '0';
+      t.strictEqual(parseTencent('v_' + prefix + '="' + f.join('~') + '";')[0].changePercent, 0,
+        'legacy missing-denominator fallback remains unchanged');
+    }
+  });
+
   QUnit.test('parses multiple quotes separated by semicolons', (t) => {
     const multi =
       moutaiQuote +
