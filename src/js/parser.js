@@ -207,7 +207,7 @@ export function parseTencent(text) {
     // numeric zero; when possible derive the missing field from the quote.
     const changePercent = Number.isFinite(reportedPercent) ? reportedPercent
       : (Number.isFinite(prevClose) && prevClose > 0 && price > 0
-        ? Number((((price - prevClose) / prevClose) * 100).toFixed(2)) : 0);
+        ? Number((((price - prevClose) / prevClose) * 100).toFixed(2)) : undefined);
     const openChangePercent = (prevClose > 0 && open > 0) ? ((open - prevClose) / prevClose) * 100 : 0;
     const rawTime = String(fields[30] || '').trim();
     let updateTime = '';

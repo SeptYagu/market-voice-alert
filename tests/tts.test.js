@@ -79,11 +79,25 @@ QUnit.module('tts.formatQuoteSpeech', () => {
     t.equal(formatQuoteSpeech({ price: NaN }), '');
   });
 
-  QUnit.test('handles missing changePercent as 持平', (t) => {
-    t.equal(
-      formatQuoteSpeech({ code: 'sh600519', name: '茅台', price: 100, type: 'stock' }),
-      '茅台，100.00 元，持平'
-    );
+  QUnit.test('unknown percentage omits the trend but a reported zero announces flat', t => {
+    const quote = { code: 'sh600519', name: '茅台', price: 100, type: 'stock' };
+    for (const missing of [undefined, null, '', ' ', '-', NaN]) {
+      const q = { ...quote, changePercent: missing };
+      t.equal(formatQuoteSpeech(q), '茅台，100.00 元');
+      t.equal(formatQuoteSpeech(q, { name: false, price: false, percent: true }), '');
+    }
+    for (const zero of [0, '0']) t.equal(formatQuoteSpeech({ ...quote, changePercent: zero }), '茅台，100.00 元，持平');
+  });
+
+  QUnit.test('missing percentage cannot overwrite a known dedup baseline', t => {
+    const q = { name: 'fixture', price: 103, changePercent: 3 };
+    const prior = formatQuoteSpeechDelta(q, null).spoken;
+    const gap = formatQuoteSpeechDelta({ ...q, price: 104, changePercent: undefined }, prior);
+    t.deepEqual(gap, { text: 'fixture，104.00 元', spoken: { price: '104.00 元' } });
+    t.deepEqual(formatQuoteSpeechDelta({ ...q, price: 104 }, { ...prior, ...gap.spoken }), { text: '', spoken: null });
+    const initiallyUnknown = formatQuoteSpeechDelta({ ...q, changePercent: undefined }, null);
+    t.deepEqual(initiallyUnknown.spoken, { price: '103.00 元' });
+    t.deepEqual(formatQuoteSpeechDelta(q, initiallyUnknown.spoken).spoken, { percent: '涨 3.00' });
   });
 
   QUnit.test('fields={name:false} omits the name segment', (t) => {

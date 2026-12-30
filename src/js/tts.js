@@ -1,3 +1,5 @@
+import { knownQuotePercent } from './services/quoteMath.js';
+
 let _adapter = null;
 const _queue = [];
 
@@ -255,8 +257,8 @@ function _buildSegments(quote) {
     : (isFuture && quote.priceTick && quote.priceTick < 0.01 ? 3 : 2);
   const priceSeg = `${price.toFixed(decimals)}${unit}`;
 
-  const pct = Number(quote.changePercent);
-  const percentSeg = !Number.isFinite(pct) || pct === 0
+  const pct = knownQuotePercent(quote.changePercent);
+  const percentSeg = pct === undefined ? undefined : pct === 0
     ? '持平'
     : pct > 0 ? `涨 ${pct.toFixed(2)}` : `跌 ${Math.abs(pct).toFixed(2)}`;
 
@@ -272,7 +274,7 @@ export function formatQuoteSpeech(quote, fields, fieldsOrder) {
 
   const parts = [];
   for (const k of order) {
-    if (!enabled[k]) continue;
+    if (!enabled[k] || segs[k] === undefined) continue;
     parts.push(segs[k]);
   }
 
@@ -294,7 +296,8 @@ export function formatQuoteSpeechDelta(quote, lastSpoken, fields, fieldsOrder) {
   if (!segs) return { text: '', spoken: null };
 
   const changedPrice = enabled.price && (!lastSpoken || lastSpoken.price !== segs.price);
-  const changedPercent = enabled.percent && (!lastSpoken || lastSpoken.percent !== segs.percent);
+  const changedPercent = enabled.percent && segs.percent !== undefined &&
+    (!lastSpoken || lastSpoken.percent !== segs.percent);
   if (!changedPrice && !changedPercent) return { text: '', spoken: null };
 
   const include = { name: enabled.name, price: changedPrice, percent: changedPercent };

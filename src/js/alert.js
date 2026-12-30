@@ -1,3 +1,5 @@
+import { knownQuotePercent } from './services/quoteMath.js';
+
 let _notif = null;
 
 export function setNotificationAdapter(adapter) {
@@ -51,10 +53,8 @@ export function shouldTriggerAlert(quote, threshold, lastState) {
     return { trigger: false, direction: null, state: safeState };
   }
 
-  const pct = quote && Number.isFinite(Number(quote.changePercent))
-    ? Number(quote.changePercent)
-    : null;
-  if (pct === null) {
+  const pct = knownQuotePercent(quote?.changePercent);
+  if (pct === undefined) {
     return { trigger: false, direction: null, state: safeState };
   }
 
@@ -79,8 +79,8 @@ export function shouldTriggerAlert(quote, threshold, lastState) {
 export function formatAlertMessage(quote, direction) {
   if (!quote || typeof quote !== 'object') return '';
   const price = Number(quote.price);
-  const pct = Number(quote.changePercent);
-  if (!Number.isFinite(price) || !Number.isFinite(pct)) return '';
+  const pct = knownQuotePercent(quote.changePercent);
+  if (!Number.isFinite(price) || pct === undefined) return '';
   const name = quote.name || quote.code;
   if (!name) return '';
   const label = direction === 'down' ? '跌幅' : '涨幅';

@@ -4,10 +4,10 @@ import { clearLocalStorage, setupApiMocks, stubNotification } from './helpers.js
 const A = 'sh600001';
 const B = 'sh600002';
 
-function tencent(code, pct) {
+function tencent(code, pct, previousClose) {
   const f = Array(60).fill('');
   f[0] = '1'; f[1] = code === A ? 'FixtureA' : 'FixtureB'; f[2] = code.slice(2);
-  f[3] = '103'; f[4] = '100'; f[31] = '3'; f[32] = pct;
+  f[3] = '103'; f[4] = previousClose; f[31] = '3'; f[32] = pct;
   f[30] = '20260605103500';
   return 'v_' + code + '="' + f.join('~') + '";';
 }
@@ -18,13 +18,13 @@ async function ready(page) {
     return !state.loading && !monitorCtrl.inspect().inFlight && state.tradingDates.length > 0;
   })).toBe(true);
 }
-async function setup(page, getPercent, codes) {
+async function setup(page, getPercent, codes, getPreviousClose = () => '100') {
   await page.clock.install({ time: new Date('2026-06-05T10:35:00+08:00') });
   await clearLocalStorage(page); await setupApiMocks(page); await stubNotification(page);
   await page.addInitScript(() => { window.Worker = undefined; });
   await page.route('**/api/tencent**', route => route.fulfill({
     status: 200, contentType: 'application/javascript',
-    body: codes.map(code => tencent(code, getPercent())).join('\n')
+    body: codes.map(code => tencent(code, getPercent(), getPreviousClose())).join('\n')
   }));
   await page.goto('/');
   await ready(page);
@@ -44,8 +44,8 @@ async function setup(page, getPercent, codes) {
 }
 
 test('missing Tencent percentage neither announces flat nor retriggers a held threshold', async ({ page }) => {
-  let pct = '3';
-  await setup(page, () => pct, [A]);
+  let pct = '3', previousClose = '100';
+  await setup(page, () => pct, [A], () => previousClose);
   await page.evaluate(async () => {
     const tts = await import('/src/js/tts.js');
     window.testSpoken = [];
@@ -66,6 +66,13 @@ test('missing Tencent percentage neither announces flat nor retriggers a held th
     expect(await page.evaluate(() => window.testSpoken.slice())).toEqual(first);
     expect(await page.evaluate(async () => (await import('/src/js/app.js'))._internal().state.quotes.get('sh600001').changePercent)).toBe(3);
   }
+  pct = '-'; previousClose = '0';
+  await refresh();
+  expect(await page.evaluate(() => window.testSpoken.slice())).toEqual(first);
+  await expect(page.locator('tr[data-code="sh600001"] [data-field="percent"]')).toHaveText('-');
+  pct = '3'; previousClose = '100';
+  await refresh();
+  expect(await page.evaluate(() => window.testSpoken.slice())).toEqual(first);
   pct = '0'; // an explicit provider zero is authoritative
   await refresh();
   expect(await page.evaluate(() => window.testSpoken.at(-1))).toContain('持平');

@@ -86,6 +86,17 @@ QUnit.module('alert.shouldTriggerAlert', () => {
     t.deepEqual(r2.state, { direction: null });
   });
 
+  QUnit.test('unavailable percentage retains threshold direction until an explicit real zero', t => {
+    const prev = { direction: 'up' };
+    for (const value of [undefined, null, NaN, '', ' ', '-']) {
+      const r = shouldTriggerAlert({ changePercent: value }, 2, prev);
+      t.false(r.trigger);
+      t.deepEqual(r.state, prev);
+    }
+    for (const value of [0, '0']) t.deepEqual(shouldTriggerAlert({ changePercent: value }, 2, prev).state, { direction: null });
+    t.false(shouldTriggerAlert({ changePercent: 3 }, 2, prev).trigger);
+  });
+
   QUnit.test('invalid threshold (<=0) never triggers', (t) => {
     t.false(shouldTriggerAlert({ changePercent: 99 }, 0, { direction: null }).trigger);
     t.false(shouldTriggerAlert({ changePercent: 99 }, -1, { direction: null }).trigger);

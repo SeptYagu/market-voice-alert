@@ -120,8 +120,8 @@ QUnit.module('parser.parseTencent', () => {
         'do not recalculate a valid upstream percentage');
       f[32] = '-';
       f[4] = '0';
-      t.strictEqual(parseTencent('v_' + prefix + '="' + f.join('~') + '";')[0].changePercent, 0,
-        'legacy missing-denominator fallback remains unchanged');
+      t.strictEqual(parseTencent('v_' + prefix + '="' + f.join('~') + '";')[0].changePercent, undefined,
+        'without a valid denominator the percentage is unknown, not flat');
     }
   });
 
