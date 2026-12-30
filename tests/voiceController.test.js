@@ -199,6 +199,22 @@ QUnit.module('Production voice controller', () => {
     });
   }
 
+  QUnit.test('manual full speech with unknown percent leaves the last confirmed percent intact', assert => {
+    const code = 'sh600000';
+    const h = harness([code]);
+    h.controller.speakSubscribed();
+    const old = h.controller.inspect().memory.get(code);
+    h.quotes.get(code).price = 11;
+    h.quotes.get(code).changePercent = undefined;
+    h.controller.speakManual(code);
+    assert.deepEqual(h.controller.inspect().memory.get(code), { price: '11.00 元', percent: old.percent });
+    h.quotes.get(code).changePercent = 1;
+    h.spoken.length = 0;
+    h.controller.speakSubscribed();
+    assert.deepEqual(h.spoken, []);
+    h.controller.stop();
+  });
+
   QUnit.test('M5: dedup memory stays empty while playback is not confirmed', assert => {
     const stalled = [];
     const h = harness(['sh600000'], { speech: { speak: text => stalled.push(text) } });

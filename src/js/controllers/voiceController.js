@@ -52,7 +52,8 @@ export function createVoiceController({ getSettings, saveSettings, getCodes, get
         const spokenSegments = canSeedBaseline ? buildQuoteSpeechSegments(quote) : null;
         result = {
           text: formatQuoteSpeech(quote, settings.fields, settings.fieldsOrder),
-          spoken: spokenSegments ? { price: spokenSegments.price, percent: spokenSegments.percent } : null
+          spoken: spokenSegments ? { price: spokenSegments.price,
+            ...(spokenSegments.percent !== undefined ? { percent: spokenSegments.percent } : {}) } : null
         };
       }
       if (!result.text) continue;

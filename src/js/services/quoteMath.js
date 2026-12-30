@@ -27,3 +27,10 @@ export function computeVwap(cumAmount, cumVolume, closePrice, isLotUnit = false)
   }
   return 0;
 }
+
+// Missing percentage and a reported numeric zero have different meanings.
+export function knownQuotePercent(value) {
+  if (!(typeof value === 'number' || (typeof value === 'string' && value.trim()))) return undefined;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : undefined;
+}
