@@ -1148,6 +1148,9 @@ async function handleRequestNotification() {
 
 function persistSubscribed() {
   setSubscribedCodes([...state.subscribed]);
+  // Both queue types share the subscriptions. Drop removed symbols in one
+  // operation, without stopping other symbols or uncoded speech.
+  ttsCancel('all', item => item.code && !state.subscribed.has(item.code));
   voiceCtrl.prune();
 }
 

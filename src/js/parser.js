@@ -202,7 +202,12 @@ export function parseTencent(text) {
     const prevClose = parseFloat(fields[4]) || 0;
     const open = parseFloat(fields[5]) || 0;
     const change = parseFloat(fields[31]) || 0;
-    const changePercent = parseFloat(fields[32]) || 0;
+    const reportedPercent = parseFloat(fields[32]);
+    // A blank/dash percentage is not a flat quote. Preserve a reported
+    // numeric zero; when possible derive the missing field from the quote.
+    const changePercent = Number.isFinite(reportedPercent) ? reportedPercent
+      : (Number.isFinite(prevClose) && prevClose > 0 && price > 0
+        ? Number((((price - prevClose) / prevClose) * 100).toFixed(2)) : 0);
     const openChangePercent = (prevClose > 0 && open > 0) ? ((open - prevClose) / prevClose) * 100 : 0;
     const rawTime = String(fields[30] || '').trim();
     let updateTime = '';
