@@ -1,5 +1,7 @@
 # 交接文档索引 (Handoff Index)
 
+- [2026-12-30 定时语音与价格提醒的独立停用](2026-12-30-independent-speech-switches-handoff.md)
+
 - [2026-12-30 待播价格告警与同标的普通语音隔离](2026-12-30-speech-alert-priority-handoff.md)
 
 - [2026-12-29 港美与明确报价时标的分时归属](2026-12-29-exchange-intraday-ownership-handoff.md)

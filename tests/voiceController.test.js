@@ -78,6 +78,19 @@ QUnit.module('Production voice controller', () => {
     assert.false(isLiveTradeDate('2026-09-10', 'T0', now, dates));
     assert.false(isLiveTradeDate('2026-09-11', 'AU0', now, ['2026-09-09', '2026-09-11']));
   });
+  QUnit.test('voice start, session pause and manual off cancel only broadcasts; full teardown cancels all', assert => {
+    const scopes = [];
+    const h = harness(['sh600000'], { speech: { cancel(scope) { scopes.push(scope); } } });
+    h.controller.start();
+    assert.deepEqual(scopes.splice(0), ['normal']);
+    h.at('2026-09-09T11:30:00+08:00');
+    assert.deepEqual(scopes.splice(0), ['normal']);
+    h.controller.setEnabled(false);
+    assert.deepEqual(scopes.splice(0), ['normal']);
+    h.controller.stop();
+    assert.deepEqual(scopes, ['all']);
+  });
+
   QUnit.test('stock lunch resumes, stock close disables, same-day manual off overrides auction', assert => {
     // 停播提示后面都会跟一轮「用户选中字段」的最终快照。
     const FULL = 'sh600000，10.00 元，涨 1.00';

@@ -1081,7 +1081,10 @@ function handleAlertEnabledChange(checked) {
 
   state.alert = { ...state.alert, enabled: !!checked };
   patchAlertSettings({ enabled: state.alert.enabled });
-  if (!state.alert.enabled) state.alertStates = {};
+  if (!state.alert.enabled) {
+    state.alertStates = {};
+    ttsCancel('high');
+  }
   // When just enabled, immediately evaluate against current quotes so any
   // already-over-threshold subscribed code fires right away.
   if (state.alert.enabled) processAlerts();

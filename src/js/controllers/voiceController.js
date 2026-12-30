@@ -115,7 +115,7 @@ export function createVoiceController({ getSettings, saveSettings, getCodes, get
     if (!d.timerShouldRun) {
       const wasRunning = runningInterval !== null;
       stopTimer();
-      if (wasRunning) speech.cancel();
+      if (wasRunning) speech.cancel('normal');
     } else if (runningInterval !== getSettings().interval) startTimer();
     if (d.transitionNotice && speech.supported()) {
       speech.speak(d.transitionNotice, { volume: volume() });
@@ -133,27 +133,27 @@ export function createVoiceController({ getSettings, saveSettings, getCodes, get
     saveSettings({ enabled: !!enabled, manualDisabledDate: enabled ? null : getBeijingDate(clock()) });
     previous = null;
     stopTimer();
-    if (!enabled) speech.cancel();
+    if (!enabled) speech.cancel('normal');
     applySchedule();
     if (enabled) speakSubscribed();
   }
 
   function start(warmCalendar = () => Promise.resolve()) {
-    stop();
+    stop('normal');
     const owner = lifecycle;
     applySchedule();
     Promise.resolve().then(warmCalendar).catch(() => {}).finally(() => { if (owner === lifecycle) applySchedule(); });
     checker = timers.setInterval(applySchedule, 30000);
   }
 
-  function stop() {
+  function stop(scope = 'all') {
     lifecycle++;
     stopTimer();
     if (checker !== null) timers.clearInterval(checker);
     checker = null;
     previous = null;
     memory.clear();
-    speech.cancel();
+    speech.cancel(scope);
   }
 
   function prune() {
