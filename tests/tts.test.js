@@ -401,6 +401,76 @@ QUnit.module('tts.speak/cancel', (hooks) => {
       ...Array.from({ length: MAX_QUEUE_SIZE - 1 }, (_, i) => 'alert ' + (MAX_QUEUE_SIZE - 1 - i))]);
   });
 
+  QUnit.test('canceling broadcasts preserves current alert, removes waiting broadcasts and leaves alert TTL intact', (t) => {
+    const events = [];
+    const add = (text, priority, more = {}) => speak(text, {
+      priority, onSpoken: reason => events.push([text, reason]), ...more
+    });
+    add('active alert', 'high');
+    add('ordinary');
+    add('expired alert', 'high', { expiresAt: Date.now() - 1 });
+    add('waiting alert', 'high');
+    cancel('normal');
+    t.equal(adapter.cancelCount, 0, 'native speech still owns the active alert');
+    t.true(_internal().hasSafetyTimer());
+    t.deepEqual(events, [['ordinary', 'canceled']]);
+    adapter.calls[0].onend();
+    adapter.calls[1].onend();
+    t.deepEqual(adapter.calls.map(x => x.text), ['active alert', 'waiting alert']);
+    t.deepEqual(events.slice(1), [['active alert', 'end'], ['waiting alert', 'end'], ['expired alert', 'expired']]);
+  });
+
+  QUnit.test('canceling an active broadcast immediately pumps a waiting alert and ignores late native events', (t) => {
+    const events = [];
+    const add = (text, priority) => speak(text, { priority, onSpoken: reason => events.push([text, reason]) });
+    add('active quote');
+    add('waiting quote');
+    add('waiting alert', 'high');
+    const old = adapter.calls[0];
+    adapter.cancel = () => { adapter.cancelCount++; old.onerror(); };
+    cancel('normal');
+    t.equal(adapter.cancelCount, 1);
+    t.deepEqual(adapter.calls.map(x => x.text), ['active quote', 'waiting alert']);
+    t.deepEqual(events, [['active quote', 'canceled'], ['waiting quote', 'canceled']]);
+    old.onend();
+    old.onerror();
+    t.true(_internal().hasSafetyTimer());
+    adapter.calls[1]?.onend();
+    t.deepEqual(events.slice(2), [['waiting alert', 'end']]);
+  });
+
+  QUnit.test('turning off alerts removes waiting alerts without stopping the quote already playing', (t) => {
+    const events = [];
+    const add = (text, priority) => speak(text, { code: 'B', priority, onSpoken: reason => events.push([text, reason]) });
+    add('active quote');
+    add('waiting quote');
+    add('waiting alert', 'high');
+    cancel('high');
+    t.equal(adapter.cancelCount, 0);
+    t.deepEqual(events, [['waiting alert', 'canceled']]);
+    adapter.calls[0].onend();
+    adapter.calls[1]?.onend();
+    t.deepEqual(adapter.calls.map(x => x.text), ['active quote', 'waiting quote']);
+  });
+
+  QUnit.test('canceling an active alert leaves ordinary waiters and default cancellation still clears everything', (t) => {
+    const events = [];
+    const add = (text, priority) => speak(text, { priority, onSpoken: reason => events.push([text, reason]) });
+    add('active alert', 'high');
+    add('waiting alert', 'high');
+    add('waiting quote');
+    cancel('high');
+    t.equal(adapter.cancelCount, 1);
+    t.deepEqual(events, [['active alert', 'canceled'], ['waiting alert', 'canceled']]);
+    t.deepEqual(adapter.calls.map(x => x.text), ['active alert', 'waiting quote']);
+    add('fresh alert', 'high');
+    cancel();
+    t.equal(adapter.cancelCount, 2);
+    t.deepEqual(events.slice(2), [['waiting quote', 'canceled'], ['fresh alert', 'canceled']]);
+    t.deepEqual(_internal().queue, []);
+    t.false(_internal().hasSafetyTimer());
+  });
+
   QUnit.test('queue does not exceed MAX_QUEUE_SIZE under heavy load', (t) => {
     cancel();
     for (let i = 0; i < 70; i++) {

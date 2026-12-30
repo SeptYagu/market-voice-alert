@@ -164,24 +164,37 @@ export function speak(text, userOpts = {}) {
   _pump();
 }
 
-export function cancel() {
-  if (_safetyTimer) {
-    clearTimeout(_safetyTimer);
-    _safetyTimer = null;
+export function cancel(scope = 'all') {
+  // Scheduled broadcasts and threshold alerts have independent controls.
+  // Keep the same queue/priority convention used when coalescing them.
+  const dropped = scope === 'all' ? _queue.splice(0, _queue.length)
+    : _queue.filter(item => (item.priority === 'high') === (scope === 'high'));
+  if (scope !== 'all') {
+    for (const item of dropped) _queue.splice(_queue.indexOf(item), 1);
   }
-  const dropped = _queue.splice(0, _queue.length);
-  _finishCurrent = null;
-  _currentUtterance = null;
-  const synth = _synth();
-  if (synth) {
-    try {
-      synth.cancel();
-    } catch {
-      /* ignore */
+
+  // The device can only cancel globally. Do not call it if the active
+  // utterance belongs to the other control; only remove matching waiters.
+  if (scope === 'all' || dropped.includes(_currentUtterance)) {
+    if (_safetyTimer) {
+      clearTimeout(_safetyTimer);
+      _safetyTimer = null;
+    }
+    _finishCurrent = null;
+    _currentUtterance = null;
+    const synth = _synth();
+    if (synth) {
+      try {
+        synth.cancel();
+      } catch {
+        /* ignore */
+      }
     }
   }
+
   // Notify after the state is clean so a listener can re-enter speak()/cancel() safely.
   for (const item of dropped) _notify(item, 'canceled');
+  _pump();
 }
 
 const DEFAULT_FIELD_ORDER = Object.freeze(['name', 'price', 'percent']);
