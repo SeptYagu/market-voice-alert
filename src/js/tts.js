@@ -124,8 +124,11 @@ export function speak(text, userOpts = {}) {
   if (typeof userOpts.onSpoken === 'function') utterance.onSpoken = userOpts.onSpoken;
   if (typeof userOpts.canSpeak === 'function') utterance.canSpeak = userOpts.canSpeak;
 
+  const high = utterance.priority === 'high';
   if (userOpts.code) {
-    const existingIndex = _queue.findIndex((u, idx) => idx > 0 && u.code === userOpts.code);
+    // A threshold alert and a regular quote are different messages, even for one symbol.
+    const existingIndex = _queue.findIndex((u, idx) =>
+      idx > 0 && u.code === userOpts.code && (u.priority === 'high') === high);
     if (existingIndex > 0) {
       const replaced = _queue[existingIndex];
       _queue[existingIndex] = utterance;
@@ -136,6 +139,11 @@ export function speak(text, userOpts = {}) {
 
   while (_queue.length >= MAX_QUEUE_SIZE) {
     const dropIndex = _queue.findIndex((u, idx) => idx > 0 && u.priority !== 'high');
+    if (dropIndex < 0 && !high) {
+      // Every waiting slot is an alert; an ordinary arrival cannot evict one.
+      _notify(utterance, 'dropped');
+      return;
+    }
     const index = dropIndex > 0 ? dropIndex : (_queue.length > 1 ? 1 : 0);
     const dropped = _queue[index];
     if (index === 0 && dropped === _currentUtterance) {
@@ -147,7 +155,7 @@ export function speak(text, userOpts = {}) {
     _notify(dropped, 'dropped');
   }
 
-  if (userOpts.priority === 'high' && _queue.length > 1) {
+  if (high && _queue.length > 1) {
     _queue.splice(1, 0, utterance);
   } else {
     _queue.push(utterance);

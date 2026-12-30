@@ -354,6 +354,53 @@ QUnit.module('tts.speak/cancel', (hooks) => {
     t.equal(_internal().queue.length, 2);
   });
 
+  QUnit.test('waiting alerts coalesce only with alerts; waiting quotes only with quotes', (t) => {
+    const events = [];
+    const add = (text, code, priority) => speak(text, {
+      code, priority, onSpoken: reason => events.push([text, reason])
+    });
+    add('active', 'X');
+    add('other quote', 'C');
+    add('first quote', 'X');
+    add('first alert', 'X', 'high');
+    add('latest quote', 'X');
+    add('latest alert', 'X', 'high');
+    t.deepEqual(events, [['first quote', 'replaced'], ['first alert', 'replaced']]);
+    // Four user-visible deliveries; the current X was never displaced.
+    for (let i = 0; i < 4; i++) adapter.calls[i]?.onend();
+    t.deepEqual(adapter.calls.map(u => u.text), ['active', 'latest alert', 'other quote', 'latest quote']);
+    t.deepEqual(events.slice(2), adapter.calls.map(u => [u.text, 'end']));
+  });
+
+  QUnit.test('expired alerts and invalidated quotes keep separate terminal callbacks', (t) => {
+    const events = [];
+    const opts = key => ({ code: 'X', onSpoken: reason => events.push([key, reason]) });
+    speak('active');
+    speak('expired', { ...opts('alert'), priority: 'high', expiresAt: Date.now() - 1 });
+    speak('stale', { ...opts('quote'), canSpeak: () => false });
+    speak('other', { code: 'other' });
+    adapter.calls[0].onend();
+    t.deepEqual(events, [['alert', 'expired'], ['quote', 'invalidated']]);
+    t.deepEqual(adapter.calls.map(u => u.text), ['active', 'other']);
+    speak('pending alert', { ...opts('later alert'), priority: 'high' });
+    speak('pending quote', opts('later quote'));
+    cancel();
+    t.deepEqual(events.slice(2), [['later alert', 'canceled'], ['later quote', 'canceled']]);
+  });
+
+  QUnit.test('a regular arrival cannot evict a full queue of waiting alerts', (t) => {
+    const events = [];
+    speak('active');
+    for (let i = 1; i < MAX_QUEUE_SIZE; i++) speak('alert ' + i, { code: 'A' + i, priority: 'high' });
+    for (const code of ['A1', 'different']) {
+      speak('quote ' + code, { code, onSpoken: reason => events.push([code, reason]) });
+    }
+    t.deepEqual(events, [['A1', 'dropped'], ['different', 'dropped']]);
+    for (let i = 0; i < MAX_QUEUE_SIZE; i++) adapter.calls[i]?.onend();
+    t.deepEqual(adapter.calls.map(u => u.text), ['active',
+      ...Array.from({ length: MAX_QUEUE_SIZE - 1 }, (_, i) => 'alert ' + (MAX_QUEUE_SIZE - 1 - i))]);
+  });
+
   QUnit.test('queue does not exceed MAX_QUEUE_SIZE under heavy load', (t) => {
     cancel();
     for (let i = 0; i < 70; i++) {
