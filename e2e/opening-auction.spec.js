@@ -52,12 +52,14 @@ test('opening reference auto-fills at the 09:31 bounded retry when the first min
   });
   await page.goto('/');
   const cell=page.locator('tr[data-code="sh600519"] [data-field="volume"]');
+  await expect.poll(()=>requests.length).toBe(1);
+  await expect(cell).toHaveText('—');
+  expect(requests).toEqual([dates[1]]);
+  await page.clock.fastForward(4*60*1000);
   await expect.poll(()=>requests.length).toBe(2);
   await expect(cell).toHaveText('—');
-  arrived=true;
-  await page.clock.fastForward(4*60*1000);
-  await expect(cell).toHaveText('—');
   expect(requests.sort()).toEqual([dates[1],dates[2]].sort());
+  arrived=true;
   await page.clock.fastForward(61*1000);
   await expect(cell).toHaveText('≈2.50');
   await expect(cell).toHaveAttribute('title',/2027-01-04.*2026-12-31/);
@@ -65,4 +67,54 @@ test('opening reference auto-fills at the 09:31 bounded retry when the first min
   await page.clock.fastForward(60*1000);
   await expect(cell).toHaveText('≈2.50');
   expect(requests.length).toBe(3);
+});
+
+test('main watchlist prewarms yesterday, shows explicitly virtual preview then captures 09:25 quote before 09:30 without changing other quote pipelines',async({page})=>{
+  await stubWebSpeech(page);await stubNotification(page);await setupApiMocks(page);
+  await page.clock.install({time:new Date('2027-01-04T01:14:35Z')});
+  await page.addInitScript(()=>localStorage.setItem('stock_watch_list',JSON.stringify(['sh600519'])));
+  const dates=['2026-12-30','2026-12-31','2027-01-04','2027-01-05'],cacheRequests=[],quoteRequests=[];
+  await page.route('**/api/cache/calendar/trade-dates**',route=>route.fulfill({json:{ok:true,data:{dates,cachedOpeningReference:true}}}));
+  await page.route('**/api/cache/intraday**',route=>{
+    const query=new URL(route.request().url()).searchParams;
+    if(query.get('cachedOpeningReference')!=='1')return route.fallback();
+    const code=query.get('auctionCode'),date=query.get('auctionDate');
+    cacheRequests.push(date);
+    return route.fulfill({json:{ok:true,source:'cache',data:{code,source:date===dates[1]?'tencent-5day':'none',
+      items:date===dates[1]?[{time:Date.parse(date+'T09:30:00Z')/1000,volume:100}]:[]}}});
+  });
+  let phase='closed';
+  await page.route('**/api/tencent**',route=>{
+    quoteRequests.push([phase,route.request().url()]);
+    const fields=Array(90).fill('');
+    [fields[1],fields[2],fields[3],fields[4],fields[5],fields[6],fields[30],fields[35],fields[36]]=[
+      'Fixture','600519','10','10','10','1000','20261231161500','10/1000/1000000','1000'];
+    if(phase==='virtual'){
+      [fields[5],fields[6],fields[30],fields[35],fields[36]]=['0','0','20270104091501','10/0/0','0'];
+      [fields[9],fields[10],fields[19],fields[20]]=['10.2','500','10.2','500'];
+    }else if(phase==='final'){
+      [fields[3],fields[5],fields[6],fields[30],fields[35],fields[36]]=['11.2','11.2','250','20270104092502','11.2/250/280000','250'];
+    }else if(phase==='trading'){
+      [fields[3],fields[5],fields[6],fields[30],fields[35],fields[36]]=['11.3','11.2','2000','20270104093005','11.3/2000/2260000','2000'];
+    }
+    return route.fulfill({body:'v_sh600519="'+fields.join('~')+'";'});
+  });
+  await page.goto('/');
+  const row=page.locator('tr[data-code="sh600519"]'),ratio=row.locator('[data-field="volume"]'),price=row.locator('[data-field="price"]');
+  await expect.poll(()=>cacheRequests.length).toBe(1);
+  expect(cacheRequests).toEqual([dates[1]]);
+  await expect(ratio).toHaveText('—');await expect(price).toHaveText('10.00');
+  phase='virtual';await page.clock.fastForward(30*1000);
+  await expect(ratio).toHaveText('虚≈5.00');
+  await expect(ratio).toHaveAttribute('title',/虚拟匹配量.*非真实成交/);
+  await expect(price).toHaveText('10.00');
+  phase='final';await page.clock.fastForward(10*60*1000);
+  await expect(ratio).toHaveText('≈2.50');
+  await expect(ratio).toHaveAttribute('title',/盘前成交快照.*09:25:02.*2027-01-04.*2026-12-31/);
+  await expect(price).toHaveText('10.00');
+  expect(cacheRequests).toEqual([dates[1]]);
+  expect(quoteRequests.filter(([p])=>p==='virtual'||p==='final').every(([,url])=>url.endsWith('q=sh600519'))).toBe(true);
+  phase='trading';await page.clock.fastForward(5*60*1000);
+  await expect(price).toHaveText('11.30');
+  await expect(ratio).toHaveText('≈2.50');
 });

@@ -2,7 +2,8 @@ import { getBeijingDate } from '../time.js';
 import { createRequestScope } from '../services/requestScope.js';
 
 export function createMonitorController({ getState, fetchQuotes, fetchKline, storage, onRemove = () => {},
-  onQuotes = () => {}, onRefresh = () => {}, onStatus = () => {}, clock = () => new Date(), timers = globalThis }) {
+  onQuotes = () => {}, onRefresh = () => {}, onStatus = () => {}, clock = () => new Date(), timers = globalThis,
+  selectScheduledRequest = codes => ({codes}), fetchOpeningQuotes = null, onOpeningQuotes = () => {} }) {
   const scope = createRequestScope();
   const preloadScope = createRequestScope();
   let preloadTimer = null;
@@ -30,19 +31,32 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
       if (old) state.quotes.set(code, { ...old, stale: true });
     }
   }
-  async function refresh({ forced = true } = {}) {
+  async function refresh({ forced = true, scheduled = false } = {}) {
     if (inFlight && !forced) return;
-    const codes = getRefreshCodes();
-    if (!codes.length) return;
+    const allCodes = getRefreshCodes();
+    const plan = scheduled ? selectScheduledRequest(allCodes) : {codes:allCodes};
+    const codes = plan.codes;
+    if (!codes.length || (plan.openingOnly && inFlight)) return;
     inFlight = true;
     const token = scope.begin();
+    // A newly allowed pre-open poll only observes the existing self-selected
+    // Tencent quote. Do not feed virtual prices to existing alert/voice/chart
+    // pipelines or request non-A/non-watch symbols in this newly enabled phase.
+    if(plan.openingOnly && fetchOpeningQuotes) {
+      try {
+        const quotes=await fetchOpeningQuotes(codes,{signal:token.signal,openingCodes:codes});
+        if(scope.isCurrent(token))onOpeningQuotes(quotes || []);
+      } catch { if(scope.isCurrent(token))onOpeningQuotes([]); }
+      finally { if(scope.isCurrent(token))inFlight=false; }
+      return;
+    }
     const state = getState();
     state.loading = true;
     state.error = null;
     onStatus();
     let received = false;
     try {
-      const res = await fetchQuotes(codes, { signal: token.signal });
+      const res = await fetchQuotes(codes, { signal: token.signal, openingCodes:state.watchList || [] });
       received = true;
       if (!scope.isCurrent(token)) return;
       const quotes = (res && res.quotes) || [];
@@ -92,8 +106,8 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
     else if (interval !== state.refreshInterval) {
       stopTimer();
       interval = state.refreshInterval;
-      timer = timers.setInterval(() => refresh({ forced: false }), interval);
-      if (wasPaused || immediate) refresh({ forced: true });
+      timer = timers.setInterval(() => refresh({ forced:false, scheduled:true }), interval);
+      if (wasPaused || immediate) refresh({ forced:true, scheduled:true });
     }
     onStatus();
   }

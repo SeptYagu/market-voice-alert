@@ -121,11 +121,11 @@ async function fetchGbkText(url, signal) {
   }
 }
 
-export async function fetchTencent(codes, { signal } = {}) {
+export async function fetchTencent(codes, { signal, openingCodes = [] } = {}) {
   const url = buildTencentUrl(codes);
   if (!url) return [];
   const text = await fetchGbkText(url, signal);
-  return parseTencent(text);
+  return parseTencent(text,{openingCodes:new Set(openingCodes)});
 }
 
 export async function fetchEastmoneyOne(code, { signal } = {}) {

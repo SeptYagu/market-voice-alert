@@ -7,6 +7,15 @@ const STOCK = /^(?:sh(?:600|601|603|605|688|689)\d{3}|sz(?:000|001|002|003|300|3
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/;
 export const isAuctionStock = code => typeof code === 'string' && STOCK.test(code);
 
+// Verified closed-day samples: normal Shanghai/Shenzhen stocks and BSE
+// use lots in Tencent quote/minute data; 688 STAR uses shares in both.
+// 689 CDR remains unverified: same-series historical ratios still cancel
+// units, but do not mix snapshot/minute source types for those codes.
+export function tencentAuctionVolumeUnit(code) {
+  if(!isAuctionStock(code)||code.startsWith('sh689'))return null;
+  return code.startsWith('sh688')?'share':'lot';
+}
+
 function validDay(day) {
   if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
   const dt = new Date(day + 'T00:00:00Z');
@@ -137,12 +146,13 @@ export function openingMinuteReference(data, context) {
   const first = data.items[0];
   if (!first || chartTimeToDate(first.time) !== context.tradeDate || chartSecondsToTime(first.time) !== '09:30' ||
       typeof first.volume !== 'number' || !Number.isFinite(first.volume) || first.volume <= 0) return null;
+  if(data.source.startsWith('tencent-')&&!tencentAuctionVolumeUnit(data.code))return null;
   const series = data.source.startsWith('tencent-') ? 'tencent-minute-first-v1' : 'eastmoney-trends-first-v1';
   return {
     schemaVersion:1, kind:'opening-minute-reference-v1', privateUseOnly:true,
     tradeDate: context.tradeDate, previousTradingDate: context.previousTradingDate,
     records:[{ code:data.code, open:{status:'reference', volume:first.volume,
-      unit:'lot', precision:'as-reported', series, slot:'09:30-first',
+      unit:data.source.startsWith('tencent-')?tencentAuctionVolumeUnit(data.code):'lot', precision:'as-reported', series, slot:'09:30-first',
       providerId:context.providerId, authorizationRef:context.authorizationRef,
       capturedAt:context.capturedAt, privateAnalysisPermitted:true} }]
   };
@@ -176,11 +186,21 @@ export function createViewedTencentAuctionBook() {
       return Number.isFinite(ratio) ? {value:ratio, reference:true, day, previousDay} : null;
     };
   }
-  return {observe,lookupFor,has:(code,day) => viewed.get(day)?.has(code) === true,clear:() => viewed.clear()};
+  function getReference(code,day) {
+    const volume=viewed.get(day)?.get(code),unit=tencentAuctionVolumeUnit(code);
+    return volume>0&&unit?{volume,unit}:null;
+  }
+  return {observe,lookupFor,getReference,has:(code,day) => viewed.get(day)?.has(code) === true,clear:() => viewed.clear()};
 }
 
 export function openingRatioDisplay(ratio) {
   if (!ratio || !Number.isFinite(ratio.value)) return {text:'—',title:'缺少两相邻交易日同口径开盘竞价量或昨日为零'};
+  if(ratio.phase==='indicative'||ratio.phase==='preopen-snapshot') {
+    const virtual=ratio.phase==='indicative';
+    return {text:(virtual?'虚≈':'≈')+ratio.value.toFixed(2),
+      title:(virtual?'盘前虚拟匹配量参考，非真实成交':'09:25后腾讯盘前成交快照参考')+
+      '（源时间 '+ratio.sourceTime+'，分母 '+ratio.priorKind+'）：'+ratio.day+' / '+ratio.previousDay};
+  }
   return {
     text:(ratio.reference?'≈':'') + ratio.value.toFixed(2),
     title:(ratio.reference?'首分钟开盘竞价参考量比（非精确成交）：':'已确认开盘竞价量比：') +

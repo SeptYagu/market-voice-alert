@@ -1,3 +1,4 @@
+import { parseTencentOpeningAuctionObservation } from './services/openingAuctionQuote.js';
 import { parseFutureInput } from './futures/contractCatalog.js';
 import { isFutureCode } from './futures/instrument.js';
 import {
@@ -175,7 +176,7 @@ export function toEastmoneySecId(code) {
 
 const TENCENT_LINE_RE = /v_((?:sh|sz|bj)\d{6}|r_hk\d{5}|us[A-Za-z0-9._-]+)="([^"]*)"/gi;
 
-export function parseTencent(text) {
+export function parseTencent(text, opts = {}) {
   if (!text || typeof text !== 'string') return [];
   const out = [];
   let match;
@@ -218,6 +219,7 @@ export function parseTencent(text) {
     }
     const vr = parseFloat(fields[49]);
     const volumeRatio = Number.isFinite(vr) ? vr : undefined;
+    const openingAuction=(opts.readOpeningAuction===true||opts.openingCodes?.has(code))?parseTencentOpeningAuctionObservation(code,fields):null;
     out.push({
       code,
       name: fields[1] || code,
@@ -236,7 +238,8 @@ export function parseTencent(text) {
       quoteDate: updateTime ? updateTime.slice(0, 8) : '',
       marketStatus: String(fields[40] || '').trim().toUpperCase(),
       type,
-      source: 'tencent'
+      source: 'tencent',
+      ...(openingAuction ? {openingAuction} : {})
     });
   }
   return out;

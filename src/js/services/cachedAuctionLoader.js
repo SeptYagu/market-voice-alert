@@ -21,24 +21,26 @@ export function createCachedAuctionLoader({ fetch, observe, has, onChange = () =
     if (i < 1) return Promise.resolve(false);
     const previous = dates[i-1], clockParts = getBeijingClockParts(now);
     const minute = clockParts.hour*60 + clockParts.minute;
-    if (day === getBeijingDate(now) && minute < 9*60+26) return Promise.resolve(false);
+    const isToday=day===getBeijingDate(now);
     if (target !== day) {
       stop(); target = day; controller = new AbortController();
     }
     if (running) return running;
     const signal = controller.signal;
-    // The first 09:30 point can enter the existing cache only after the
-    // pre-open 09:26 check. Give unresolved date pairs one opening-boundary
-    // retry at 09:31, then the existing one at 15:20. No per-tick polling.
-    const retryPeriod = day !== getBeijingDate(now) || minute >= 15*60+20 ? 2 : minute >= 9*60+31 ? 1 : 0;
+    // The prior-day reference may be prewarmed before the auction. Never
+    // request today's minute reference before 09:30; it cannot be the user's
+    // timely auction measurement. If missing, retain the bounded first-minute
+    // retry and late retry. A prior-day miss can retry once at 09:25.
     const tasks = [];
     let count = 0;
     for (const code of new Set(codes)) {
       if (!isAuctionStock(code)) continue;
       const keys = [];
       for (const date of [day, previous]) {
+        if(isToday&&date===day&&minute<9*60+30)continue;
+        const retryPeriod=!isToday||minute>=15*60+20?2:minute>=(date===day?9*60+31:9*60+25)?1:0;
         const key = date + ':' + code;
-        if (!has(code,date) && (attempted.get(key) ?? -1) < retryPeriod) keys.push({code,date,key});
+        if (!has(code,date) && (attempted.get(key) ?? -1) < retryPeriod) keys.push({code,date,key,retryPeriod});
       }
       if (keys.length) {
         tasks.push(...keys);
@@ -50,7 +52,7 @@ export function createCachedAuctionLoader({ fetch, observe, has, onChange = () =
     const worker=async () => {
       while (!signal.aborted && cursor<tasks.length) {
         const task=tasks[cursor++];
-        attempted.set(task.key,retryPeriod);
+        attempted.set(task.key,task.retryPeriod);
         try {
           const data=await fetch(task.code,task.date,signal);
           if (!signal.aborted && observe(data,task.date)) changed=true;

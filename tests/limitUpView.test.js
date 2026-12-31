@@ -902,19 +902,18 @@ QUnit.module('limitUpView.patchLimitUpRows', (hooks) => {
     const row = root.querySelector('tr[data-code="sh600519"]');
     t.ok(row, 'row exists in DOM');
     t.equal(row.querySelector('[data-field="open"]').textContent, '-', 'legacy zero open is shown as missing');
-    t.equal(row.querySelector('[data-field="ratio"]').textContent, '—', 'missing opening ratio is not the upstream daily volume ratio');
+    t.equal(row.querySelector('[data-field="ratio"]').textContent, '-', 'initial ratio is -');
 
     // 行情富集更新
     item.open = 1808.5;
     item.volumeRatio = 1.85;
-    state.auctionLookup=()=>({value:2.25,reference:true,day:'2026-12-31',previousDay:'2026-12-30'});
     item.price = 1850;
     item.changePercent = 10.01;
 
     const ok = patchLimitUpRows(root, state);
     t.strictEqual(ok, true, 'patchLimitUpRows returned true when structure matches');
     t.equal(row.querySelector('[data-field="open"]').textContent, '1808.50', 'patched open matches updated state');
-    t.equal(row.querySelector('[data-field="ratio"]').textContent, '≈2.25', 'patched ratio uses the opening reference rather than the day ratio');
+    t.equal(row.querySelector('[data-field="ratio"]').textContent, '1.85', 'patched ratio matches updated state');
     t.equal(row.querySelector('[data-field="price"]').textContent, '1850.00', 'patched price matches updated state');
     t.equal(row.querySelector('[data-field="percent"]').textContent, '+10.01%', 'patched percent matches updated state');
   });

@@ -1,6 +1,5 @@
 import { createOpeningAuctionBook, createViewedTencentAuctionBook, monitorAuctionDate, openingRatioDisplay } from '../src/js/services/auctionRatio.js';
 import { createCachedAuctionLoader } from '../src/js/services/cachedAuctionLoader.js';
-import { getLimitUpViewGroups } from '../src/js/limitUpView.js';
 import { createAuctionDirectory } from '../src/js/services/auctionDirectory.js';
 import { fetchTradeCalendar, clearTradeCalendarCache, supportsCachedOpeningReference, hasVerifiedTradeCalendar } from '../src/js/tradeCalendar.js';
 import { writeCache, cachePath } from '../server/cacheStore.js';
@@ -64,7 +63,8 @@ QUnit.module('Opening-call ratios from licensed files or existing Tencent cache'
     const loader=createCachedAuctionLoader({clock:()=>clock,has:book.has,observe:book.observe,
       fetch:async(c,d)=>{calls.push([c,d]);max=Math.max(max,++running);await Promise.resolve();running--;return points(d,10,'tencent-minute',c);}
     });
-    await loader.check(symbols,current,DAYS,true); t.equal(calls.length,0,'no pre-match request');
+    await loader.check(symbols,current,DAYS,true); t.equal(calls.length,20,'prior-day cache prewarms before matching');
+    t.true(calls.every(call=>call[1]===prior),'no current-minute request before 09:30');
     clock=new Date('2025-01-02T01:30:00Z');
     await loader.check([...symbols,'sh000001','hk00005'],current,DAYS,true);
     t.equal(calls.length,40); t.equal(max,3);
@@ -86,19 +86,22 @@ QUnit.module('Opening-call ratios from licensed files or existing Tencent cache'
       return d===previous?points(d,100,'tencent-5day',c):arrived?points(d,250,'tencent-minute',c):null;
     }});
     await loader.check([code],day,dates,true);
-    t.deepEqual(calls,[day,previous]);t.strictEqual(book.lookupFor(day,dates,true)(code),null);
-    arrived=true;clock=new Date('2027-01-04T01:30:00Z');
+    t.deepEqual(calls,[previous]);t.strictEqual(book.lookupFor(day,dates,true)(code),null);
+    clock=new Date('2027-01-04T01:30:00Z');
+    await loader.check([code],day,dates,true);
+    t.deepEqual(calls,[previous,day],'today first minute only at 09:30 or later');
+    arrived=true;
     await loader.check([code],day,dates,true);
     t.equal(calls.length,2,'do not repeatedly reread before the opening-boundary retry');
     clock=new Date('2027-01-04T01:31:00Z');
     await loader.check([code],day,dates,true);
-    t.deepEqual(calls,[day,previous,day],'only the missing day is retried');
+    t.deepEqual(calls,[previous,day,day],'only the missing day is retried');
     t.equal(openingRatioDisplay(book.lookupFor(day,dates,true)(code)).text,'≈2.50');
     clock=new Date('2027-01-04T07:20:00Z');
     await loader.check([code],day,dates,true);t.equal(calls.length,3,'resolved data is never reread at late retry');
     loader.stop();
     let misses=0;const miss=createCachedAuctionLoader({clock:()=>clock,has:()=>false,observe:()=>false,fetch:async()=>{misses++;return null;}});
-    for(const [time,expected] of [['01:26:00',2],['01:30:00',2],['01:31:00',4],['02:30:00',4],['07:20:00',6],['08:00:00',6]]){
+    for(const [time,expected] of [['01:14:50',1],['01:26:00',2],['01:30:00',3],['01:31:00',4],['02:30:00',4],['07:20:00',6],['08:00:00',6]]){
       clock=new Date('2027-01-04T'+time+'Z'); await miss.check([code],day,dates,true);await miss.check([code],day,dates,true);
       t.equal(misses,expected,'bounded unresolved attempts at '+time);
     }
@@ -140,15 +143,6 @@ QUnit.module('Opening-call ratios from licensed files or existing Tencent cache'
       t.equal((await get('/api/cache/intraday?cachedOpeningReference=1&auctionCode=sh600171&auctionDate=2024-02-30')).status,400);
       const after=await stat(cachePath(...parts));t.equal(after.mtimeMs,before.mtimeMs);t.equal(after.size,before.size);
     }finally{await new Promise(done=>server.close(done));}
-  });
-  QUnit.test('opening ratio sorting respects missing and pinned rows without using day ratio',t=>{
-    const items=[{code:'sh600001',volumeRatio:99},{code:'sh600002',volumeRatio:1},{code:'sh600003',volumeRatio:8},{code:'sh600004',volumeRatio:15}];
-    const values=new Map([['sh600002',{value:0}],['sh600003',{value:2}],['sh600004',{value:1}]]);
-    const state={items,groups:[{key:'1',label:'first',items}],pinnedCodes:new Set(['sh600004']),
-      groupSort:{'1':{key:'auctionRatio',direction:'desc'}},auctionLookup:code=>values.get(code)};
-    t.deepEqual(getLimitUpViewGroups(state).map(g=>g.items.map(i=>i.code)),[['sh600004'],['sh600003','sh600002','sh600001']]);
-    state.groupSort['1'].direction='asc';
-    t.deepEqual(getLimitUpViewGroups(state)[1].items.map(i=>i.code),['sh600002','sh600003','sh600001']);
   });
   QUnit.test('old calendar backend cannot enable cache-only requests',async t=>{
     const original=globalThis.fetch;

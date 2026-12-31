@@ -13,14 +13,13 @@ import {
 import { PERIODS, PERIOD_LABELS } from './kline.js';
 import { formatLimitUpCounts, sortLimitUpGroupItems } from './limitUp.js';
 import { getBeijingDate, shiftCalendarDate } from './time.js';
-import { openingRatioDisplay } from './services/auctionRatio.js';
 
 const SORT_LABELS = Object.freeze({
   count: '连板',
   price: '现价',
   pct: '涨幅',
   open: '开盘',
-  auctionRatio: '竞价量比',
+  volumeRatio: '量比',
   amount: '成交额',
   time: '最终封板',
   break: '炸板'
@@ -162,7 +161,7 @@ function buildRow(item, ctx) {
       chartTrigger(item.code, item.code, isActive, code => ctx.cb.openKline?.(code))),
     el('td', { class: 'lu-pin', 'data-field': 'pin' }, pinBtn),
     el('td', { class: 'lu-open num', 'data-field': 'open' }, formatOpenPrice(item.open)),
-    el('td', { class: 'lu-ratio num', 'data-field': 'ratio', title:openingRatioDisplay(ctx.auctionLookup?.(item.code)).title }, openingRatioDisplay(ctx.auctionLookup?.(item.code)).text),
+    el('td', { class: 'lu-ratio num', 'data-field': 'ratio' }, formatNumber(item.volumeRatio)),
     el('td', { class: 'lu-amount num', 'data-field': 'amount' }, formatAmount(item.amount)),
     el('td', { class: 'lu-final num', 'data-field': 'final' }, item.lastLimitTime || '-'),
     el('td', { class: 'lu-break num', 'data-field': 'break' }, String(item.breakCount || 0)),
@@ -284,7 +283,7 @@ function buildGroup(g, ctx, emptyRows = false) {
         el('th', { class: 'lu-code' }, '代码'),
         el('th', { class: 'lu-pin' }, '固定'),
         buildSortHeader(SORT_LABELS.open, 'open', g, ctx, 'lu-open num'),
-        buildSortHeader(SORT_LABELS.auctionRatio, 'auctionRatio', g, ctx, 'lu-ratio num'),
+        buildSortHeader(SORT_LABELS.volumeRatio, 'volumeRatio', g, ctx, 'lu-ratio num'),
         buildSortHeader(SORT_LABELS.amount, 'amount', g, ctx, 'lu-amount num'),
         buildSortHeader(SORT_LABELS.time, 'time', g, ctx, 'lu-final num'),
         buildSortHeader(SORT_LABELS.break, 'break', g, ctx, 'lu-break num'),
@@ -421,34 +420,22 @@ export function shiftDateString(yyyymmdd, deltaDays) {
   return shiftCalendarDate(base, deltaDays);
 }
 
-function sortAuction(items, sort, lookup) {
-  if (sort.key !== 'auctionRatio') return items;
-  return items.map(item => ({item, value:lookup?.(item.code)?.value})).sort((a,b) => {
-    const av=Number.isFinite(a.value), bv=Number.isFinite(b.value);
-    if(av!==bv) return av?-1:1;
-    if(!av) return a.item.code.localeCompare(b.item.code);
-    return (sort.direction==='asc'? a.value-b.value : b.value-a.value) || a.item.code.localeCompare(b.item.code);
-  }).map(row=>row.item);
-}
-
 export function getLimitUpViewGroups(state) {
   const pins = state.pinnedCodes || new Set();
   const itemByCode = new Map();
   for (const item of [...(state.items || []), ...(state.groups || []).flatMap(g => g.items || [])]) {
     if (item?.code && !itemByCode.has(item.code)) itemByCode.set(item.code, item);
   }
-  const groupSort = key => state.groupSort?.[key] || {key:state.sortKey || 'amount', direction:'desc'};
-  const sort = groupSort('pinned');
-  const pinned = [...pins].map(code=>itemByCode.get(code)).filter(Boolean);
-  return [{key:'pinned', label:'置顶股票', items:sort.key==='auctionRatio'
-    ? sortAuction(pinned,sort,state.auctionLookup) : sortLimitUpGroupItems(pinned,sort.key,sort.direction)
-  }, ...(state.groups || []).map(g => ({...g, items:sortAuction((g.items || []).filter(item=>!pins.has(item.code)),groupSort(g.key),state.auctionLookup)}))];
+  const sort = state.groupSort?.pinned || { key: state.sortKey || 'amount', direction: 'desc' };
+  return [{ key: 'pinned', label: '置顶股票', items: sortLimitUpGroupItems(
+    [...pins].map(code => itemByCode.get(code)).filter(Boolean), sort.key, sort.direction
+  ) }, ...(state.groups || []).map(g => ({ ...g, items: (g.items || []).filter(item => !pins.has(item.code)) }))];
 }
 
 function viewContext(state, cb) {
   return { selectedCodes: state.selectedCodes || new Set(), expandedCodes: state.expandedCodes || new Set(),
     chartInstances: state.chartInstances || new Map(), groupSort: state.groupSort || {},
-    sortKey: state.sortKey || 'amount', pinnedCodes: state.pinnedCodes || new Set(), auctionLookup:state.auctionLookup, cb };
+    sortKey: state.sortKey || 'amount', pinnedCodes: state.pinnedCodes || new Set(), cb };
 }
 
 const pageIndexes = new WeakMap();
@@ -502,16 +489,13 @@ export function patchRow(row, item, ctx) {
     pin.title = pin.textContent;
     pin.setAttribute('aria-label', `${pin.textContent} ${item.name || item.code}`);
   }
-  const ratio=openingRatioDisplay(ctx.auctionLookup?.(item.code));
   const values = { count: `${item.limitUpCount || 0} 板`, price: formatNumber(item.price),
-    percent: formatPercent(item.changePercent), open: formatOpenPrice(item.open), ratio: ratio.text,
+    percent: formatPercent(item.changePercent), open: formatOpenPrice(item.open), ratio: formatNumber(item.volumeRatio),
     amount: formatAmount(item.amount), final: item.lastLimitTime || '-', break: String(item.breakCount || 0), reason: item.reason || '—' };
   for (const [field, value] of Object.entries(values)) {
     const cell = row.querySelector(`[data-field="${field}"]`);
     if (cell) cell.textContent = value;
   }
-  const ratioEl=row.querySelector('[data-field="ratio"]');
-  if(ratioEl) ratioEl.title=ratio.title;
   const pctEl = row.querySelector('[data-field="percent"]');
   if (pctEl) {
     pctEl.className = `lu-pct num ${Number(item.changePercent) > 0 ? 'up' : Number(item.changePercent) < 0 ? 'down' : 'flat'}`;
@@ -534,22 +518,15 @@ export function patchLimitUpRows(root, state) {
 
   const lu = state || {};
   const pinnedSort = (lu.groupSort && lu.groupSort.pinned) || lu.pinnedSort || { key: lu.sortKey || 'amount', direction: 'desc' };
-  const auctionSorted = lu.sortKey==='auctionRatio' || Object.values(lu.groupSort || {}).some(sort=>sort.key==='auctionRatio');
-  if (auctionSorted) {
-    const expected=getLimitUpViewGroups(lu);
-    const sections=[...groupsSection.querySelectorAll('section.lu-group[data-group]')];
-    if(sections.length!==expected.length || expected.some((g,i)=>{
-      const rows=[...sections[i].querySelectorAll('tr[data-code]')];
-      return sections[i].dataset.group!==g.key || rows.length!==g.items.length || rows.some((row,j)=>row.dataset.code!==g.items[j].code);
-    })) return false;
-  } else if (!limitUpRowsMatchDom(groupsSection, lu.groups, lu.items, lu.pinnedCodes, pinnedSort)) return false;
+  if (!limitUpRowsMatchDom(groupsSection, lu.groups, lu.items, lu.pinnedCodes, pinnedSort)) {
+    return false;
+  }
 
   const index = pageIndexes.get(root);
   const ctx = index ? index.ctx : viewContext(lu, {});
   ctx.selectedCodes = lu.selectedCodes || ctx.selectedCodes || new Set();
   ctx.expandedCodes = lu.expandedCodes || ctx.expandedCodes || new Set();
   ctx.pinnedCodes = lu.pinnedCodes || ctx.pinnedCodes || new Set();
-  ctx.auctionLookup = lu.auctionLookup;
   index?.toolbar.update(lu);
 
   const itemMap = new Map((lu.items || []).map((it) => [it.code, it]));
