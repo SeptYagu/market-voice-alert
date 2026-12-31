@@ -28,7 +28,7 @@ async function hasAuctionDivider(host) {
       let transitions = 0;
       for (let y = 1; y < height; y++) {
         const p = (y * width + x) * 4;
-        if (Math.abs(data[p] - data[p - 4 * width]) > 40) transitions++;
+        if (Math.abs(data[p] - data[p - 4 * width]) > 8) transitions++;
       }
       if (transitions > 60) return true;
     }
