@@ -21,7 +21,8 @@
     "e2e:ui": "playwright test --ui",
     "ci": "npm run lint && npm run test && npm run e2e && npm run build",
     "test:integration": "node scripts/run-tests.mjs --integration",
-    "test:spot-live": "node scripts/spot-smoke.mjs"
+    "test:spot-live": "node scripts/spot-smoke.mjs",
+    "auction:archive": "node scripts/auction-archive.mjs"
   },
   "dependencies": {
     "lightweight-charts": "^5.4.0"

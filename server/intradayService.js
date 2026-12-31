@@ -9,7 +9,8 @@ import {
   fetchAktoolsIntradayTicks,
   fetchEastmoneyIntradayTrends,
   fetchTencentFiveDayMinutes,
-  fetchTencentIntradayMinutes
+  fetchTencentIntradayMinutes,
+  isAStockCode
 } from './marketData.js';
 import { normalizeCodeParam, normalizeDateKey, parsePositiveNumber } from './utils.js';
 import {
@@ -503,4 +504,26 @@ export async function getCachedIntraday({
     }
     throw err;
   }
+}
+
+// A reduction of the existing intraday response, not a new market-data source.
+// Never calls getOrRefresh, recordChartView, a provider, or a cache write/touch.
+export async function getCachedOpeningReference({ code: rawCode, date, now = new Date() } = {}) {
+  const code = normalizeCodeParam(rawCode);
+  if (!isAStockCode(code) || typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
+      !Number.isFinite(Date.parse(date + 'T00:00:00Z')) ||
+      new Date(date + 'T00:00:00Z').toISOString().slice(0,10) !== date || date > getBeijingDate(now)) {
+    const error = new Error('Invalid A-share code or date');
+    error.statusCode = 400; throw error;
+  }
+  const empty = {source:'cache',stale:false,ttlMs:0,data:{code,source:'none',items:[]}};
+  const saved = await readCache(intradayArchiveParts(code,date.replace(/-/g,'')), {skipTouch:true});
+  const data = saved?.data, first = data?.items?.[0];
+  if (!data || data.code !== code || !['tencent-minute','tencent-5day'].includes(data.source) ||
+      data.stale || data.upstreamStale || !Number.isFinite(Number(saved.generatedAt)) ||
+      Number(saved.generatedAt) < Date.parse(date+'T09:26:00+08:00') ||
+      !first || chartTimeToDate(first.time)!==date || chartSecondsToTime(first.time)!=='09:30' ||
+      typeof first.volume !== 'number' || !Number.isFinite(first.volume) || first.volume<=0) return empty;
+  return {source:'cache',stale:false,ttlMs:0,generatedAt:saved.generatedAt,
+    data:{code,source:data.source,items:[{time:first.time,volume:first.volume}]}};
 }

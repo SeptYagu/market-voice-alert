@@ -9,6 +9,7 @@ import {
 } from '../format.js';
 import { PERIODS, PERIOD_LABELS } from '../kline.js';
 import { isFutureCode } from '../futures/instrument.js';
+import { isAuctionStock, openingRatioDisplay } from '../services/auctionRatio.js';
 
 const STALE_QUOTE_TITLE = '该行情本轮未刷新成功，显示的是上一次有效报价';
 
@@ -58,6 +59,7 @@ export function renderRow(code, isActive, options = {}) {
     selectedSet = new Set(),
     subscribedSet = new Set(),
     useChartButton = false,
+    auctionLookup,
     callbacks = {}
   } = options;
 
@@ -86,6 +88,7 @@ export function renderRow(code, isActive, options = {}) {
   });
   const isFuture = q.type === 'future' || q.type === 'futures_global' || isFutureCode(code);
   const displayCode = isFuture ? code.toUpperCase() : code;
+  const auction = !isFuture && isAuctionStock(code) ? openingRatioDisplay(auctionLookup?.(code)) : null;
   const priceDecimals = Number.isInteger(q.priceDecimals) && q.priceDecimals >= 0
     ? q.priceDecimals
     : (isFuture && q.priceTick && q.priceTick < 0.01 ? 3 : 2);
@@ -125,7 +128,7 @@ export function renderRow(code, isActive, options = {}) {
       formatNumber(q.price, priceDecimals)),
     el('td', { class: `num ${dir}`, 'data-field': 'percent' }, formatPercent(q.changePercent)),
     el('td', { class: 'num', 'data-field': 'open', 'data-label': '开盘 (涨幅)' }, formatPriceWithPercent(q.open, q.openChangePercent)),
-    el('td', { class: 'num', 'data-field': 'volume', 'data-label': isFuture ? '成交量' : '量比', title: isFuture ? '成交量' : '量比' }, isFuture ? (q.volume ? `${Math.round(q.volume).toLocaleString('en-US')}` : '-') : formatNumber(q.volumeRatio)),
+    el('td', { class: 'num', 'data-field': 'volume', 'data-label': isFuture ? '成交量' : auction ? '竞价量比' : '量比', title: auction?.title || (isFuture ? '成交量' : '量比') }, auction ? auction.text : isFuture ? (q.volume ? `${Math.round(q.volume).toLocaleString('en-US')}` : '-') : formatNumber(q.volumeRatio)),
     el('td', { class: 'num', 'data-field': 'amount', 'data-label': isFuture ? '持仓量' : '成交额', title: isFuture ? '持仓量' : '成交额' }, isFuture ? (q.openInterest ? `持仓 ${Math.round(q.openInterest).toLocaleString('en-US')}` : '-') : formatAmount(q.amount)),
     el(
       'td',
@@ -260,6 +263,10 @@ export function updateWatchChartRow(code, options) {
 
 function buildWatchHead({ watchList, selectedSet, callbacks = {} }) {
   const hasFuturesInList = watchList.some(isFutureCode);
+  const hasAuction = watchList.some(isAuctionStock);
+  const hasOtherStock = watchList.some(code => !isFutureCode(code) && !isAuctionStock(code));
+  const ratioLabel = hasAuction ? '竞价量比' : '量比';
+  const headerRatio = ratioLabel + (hasFuturesInList ? ' / 量' : hasAuction&&hasOtherStock ? ' / 量比' : '');
   return el(
     'thead',
     {},
@@ -275,7 +282,7 @@ function buildWatchHead({ watchList, selectedSet, callbacks = {} }) {
       el('th', { class: 'num', 'data-field': 'price' }, '现价'),
       el('th', { class: 'num', 'data-field': 'percent' }, '涨跌幅'),
       el('th', { class: 'num', 'data-field': 'open' }, '开盘(涨幅)'),
-      el('th', { class: 'num', 'data-field': 'volume', title: hasFuturesInList ? '股票显示量比，期货显示成交量' : '量比' }, hasFuturesInList ? '量比 / 量' : '量比'),
+      el('th', { class: 'num', 'data-field': 'volume', title: hasAuction ? 'A股开盘竞价量比（今日/前一交易日）；港美股票仍显示原量比，期货显示成交量。≈为首分钟参考。' : hasFuturesInList ? '股票显示量比，期货显示成交量' : '量比' }, headerRatio),
       el('th', { class: 'num', 'data-field': 'amount', title: hasFuturesInList ? '股票显示成交额，期货显示持仓量' : '成交额' }, hasFuturesInList ? '成交额 / 持仓' : '成交额'),
       el('th', { class: 'col-op', 'data-field': 'op' }, '操作')
     )
@@ -320,7 +327,7 @@ export function renderTableView(wrap, options = {}) {
     const active = expandedCodes.has(code);
     const row = rows.get(code);
     if (row) {
-      updateRowQuoteCells(code, options.quotesMap?.get(code), row);
+      updateRowQuoteCells(code, options.quotesMap?.get(code), row, options.auctionLookup);
       row.querySelector('input[data-code]').checked = !!options.selectedSet?.has(code);
       row.querySelector('input[data-code-sub]').checked = !!options.subscribedSet?.has(code);
       if (row.classList.contains('active') !== active) setChartExpanded(row, active);
@@ -339,10 +346,10 @@ export function renderTableView(wrap, options = {}) {
 }
 
 // 一次遍历当前自选行，避免对每个代码从文档起点重新查找。
-export function updateWatchQuotes(quotesMap) {
+export function updateWatchQuotes(quotesMap, auctionLookup) {
   for (const row of document.querySelectorAll('#watch-tbody > tr[data-code]')) {
     const code = row.dataset.code;
-    updateRowQuoteCells(code, quotesMap.get(code), row);
+    updateRowQuoteCells(code, quotesMap.get(code), row, auctionLookup);
   }
 }
 
@@ -350,9 +357,25 @@ function setCellText(cell, value) {
   if (cell.textContent !== value) cell.textContent = value;
 }
 
-export function updateRowQuoteCells(code, q, row = document.querySelector(`#watch-tbody tr[data-code="${code}"]`)) {
-  if (!row || !q || row.cells.length < 9) return;
+function updateAuctionCell(code, cell, auctionLookup) {
+  if (!isAuctionStock(code) || !cell) return false;
+  const display = openingRatioDisplay(auctionLookup?.(code));
+  setCellText(cell, display.text);
+  if (cell.title !== display.title) cell.title = display.title;
+  return true;
+}
+
+export function updateWatchAuctionRatios(auctionLookup) {
+  for (const row of document.querySelectorAll('#watch-tbody > tr[data-code]')) {
+    updateAuctionCell(row.dataset.code, row.cells[7], auctionLookup);
+  }
+}
+
+export function updateRowQuoteCells(code, q, row = document.querySelector(`#watch-tbody tr[data-code="${code}"]`), auctionLookup) {
+  if (!row || row.cells.length < 9) return;
   const cells = row.cells;
+  const auction = updateAuctionCell(code, cells[7], auctionLookup);
+  if (!q) return;
   const stale = q.stale === true;
   if (row.classList.contains('stale') !== stale) {
     row.classList.toggle('stale', stale);
@@ -386,6 +409,6 @@ export function updateRowQuoteCells(code, q, row = document.querySelector(`#watc
   if (cells[4].className !== cls) cells[4].className = cls;
   if (cells[5].className !== cls) cells[5].className = cls;
   setCellText(cells[6], formatPriceWithPercent(q.open, q.openChangePercent));
-  setCellText(cells[7], isFuture ? (q.volume ? Math.round(q.volume).toLocaleString('en-US') : '-') : formatNumber(q.volumeRatio));
+  if (!auction) setCellText(cells[7], isFuture ? (q.volume ? Math.round(q.volume).toLocaleString('en-US') : '-') : formatNumber(q.volumeRatio));
   setCellText(cells[8], isFuture ? (q.openInterest ? `持仓 ${Math.round(q.openInterest).toLocaleString('en-US')}` : '-') : formatAmount(q.amount));
 }

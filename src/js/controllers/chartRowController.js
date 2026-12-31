@@ -247,6 +247,7 @@ export class ChartRowManager {
     this.resolveTradeDate = options.resolveTradeDate || ((code, data) => getLastKlineDate(data.items));
     this.isLatestKlineDate = options.isLatestKlineDate || ((inst, date) => !date || (inst && inst.klineData && getLastKlineDate(inst.klineData.items) === date));
     this.onStateChange = options.onStateChange || (() => {});
+    this.onIntradayLoaded = options.onIntradayLoaded || (() => {});
     this.onKlineStateChange = options.onKlineStateChange || ((code) => {
       const host = document.getElementById(`${this.prefix}chart-host-${code}`);
       const row = host?.closest('tr');
@@ -545,6 +546,7 @@ export class ChartRowManager {
         applyIntradayDataToChart(ctl, inst, data);
       }
       this.updateIntradayStatus(code);
+      try { this.onIntradayLoaded(data,date); } catch { /* optional local analysis cannot break charts */ }
       // The cached intraday source can lag (or truncate) the live quote by up
       // to its cache TTL, and this setData just overwrote whatever live tick
       // was applied earlier. Re-apply the latest quote on top so the chart's

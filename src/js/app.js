@@ -19,7 +19,10 @@ import {
   getMomentumPinnedCodes,
   getLimitUpPinnedCodes
 } from './storage.js';
-import { fetchQuotes, fetchKline, onKlineUpdated } from './api.js';
+import { fetchQuotes, fetchKline, fetchIntraday, onKlineUpdated } from './api.js';
+import { createOpeningAuctionBook, createViewedTencentAuctionBook, monitorAuctionDate } from './services/auctionRatio.js';
+import { createAuctionDirectory } from './services/auctionDirectory.js';
+import { createCachedAuctionLoader } from './services/cachedAuctionLoader.js';
 import { isFutureCode } from './futures/instrument.js';
 import { getFuturesSession } from './futures/session.js';
 import {
@@ -69,6 +72,8 @@ import {
 } from './services/momentumMath.js';
 import {
   fetchTradeCalendar,
+  hasVerifiedTradeCalendar,
+  supportsCachedOpeningReference,
   resolveStockChartDate
 } from './tradeCalendar.js';
 import { getBeijingDate, formatDateTime } from './time.js';
@@ -102,6 +107,7 @@ import {
   renderInlineChartRow,
   updateWatchChartRow,
   updateWatchQuotes,
+  updateWatchAuctionRatios,
   updateWatchSelection,
   buildWatchHeaderCheckbox as buildWatchHeaderCheckboxView,
   updateWatchHeaderCheckbox as updateWatchHeaderCheckboxView,
@@ -382,6 +388,62 @@ const state = {
 };
 
 
+const privateAuctionBook = createOpeningAuctionBook();
+const viewedAuctionBook = createViewedTencentAuctionBook();
+let auctionStatus = '';
+let monitorAuctionDay = null;
+function setAuctionStatus(status) {
+  auctionStatus = status;
+  const el2 = document.getElementById('auction-data-status');
+  if (el2) el2.textContent = status;
+}
+const auctionDirectory = createAuctionDirectory(privateAuctionBook,{onStatus:setAuctionStatus});
+const cachedAuctionLoader = createCachedAuctionLoader({
+  fetch: (code,date,signal) => fetchIntraday(code,{date,cachedOpeningReference:true,signal}),
+  observe: (data,date) => viewedAuctionBook.observe(data,date),
+  has: (code,date) => viewedAuctionBook.has(code,date),
+  onChange: () => refreshAuctionDisplays()
+});
+function auctionDay() {
+  return monitorAuctionDate(new Date(),state.tradingDates,hasVerifiedTradeCalendar());
+}
+function auctionLookup(day = auctionDay()) {
+  const verified = hasVerifiedTradeCalendar();
+  const privateLookup = privateAuctionBook.lookupFor(day,state.tradingDates,verified);
+  const viewedLookup = viewedAuctionBook.lookupFor(day,state.tradingDates,verified);
+  return code => privateLookup(code) || (privateAuctionBook.blocksReference(code,day) ? null : viewedLookup(code));
+}
+function refreshAuctionDisplays() {
+  updateWatchAuctionRatios(auctionLookup());
+  if (limitUpCtrl.getRootEl()) limitUpCtrl.render();
+}
+function onDisplayedIntraday(data,day) {
+  if(viewedAuctionBook.observe(data,day)) refreshAuctionDisplays();
+}
+function refreshAuctionData(force = false) {
+  const current=auctionDay(), day=limitUpCtrl.getRootEl() ? state.limitUp.selectedDate || current : current;
+  if(monitorAuctionDay!==current) {monitorAuctionDay=current;updateWatchAuctionRatios(auctionLookup(current));}
+  void auctionDirectory.poll(day,{force}).then(changed=>{if(changed&&appRouter)refreshAuctionDisplays();});
+  if (supportsCachedOpeningReference()) {
+    const lookup=auctionLookup(day);
+    void cachedAuctionLoader.check(state.watchList.filter(code=>!lookup(code)),day,state.tradingDates,hasVerifiedTradeCalendar());
+  }
+}
+async function chooseAuctionDirectory() {
+  try { await auctionDirectory.attach(); refreshAuctionData(true); }
+  catch { setAuctionStatus('未连接私人竞价目录'); }
+}
+async function importPrivateAuctionFiles(files) {
+  if(!files.length)return;
+  try {
+    await auctionDirectory.importSelected(files); refreshAuctionDisplays();
+    setAuctionStatus('已导入合法私人竞价资料，仅本页使用');
+  } catch { setAuctionStatus('竞价档案无效、无私人分析许可或存在冲突'); }
+}
+async function clearPrivateAuctionFiles() {
+  await auctionDirectory.clear();refreshAuctionDisplays();
+}
+
 function resolveInitialTradeDate(code, data) {
   const now = new Date();
   const dates = state.tradingDates || state.limitUp.tradingDates || [];
@@ -402,6 +464,7 @@ function resolveInitialTradeDate(code, data) {
 export const monitorChartMgr = new ChartRowManager({
   prefix: '',
   hasIntraday: true,
+  onIntradayLoaded: onDisplayedIntraday,
   canRefreshKline: () => state.autoRefreshEnabled && !state.autoRefreshPausedBySchedule,
   klineHeight: 360,
   intradayHeight: 360,
@@ -419,6 +482,7 @@ export const intradayChartCtlMap = monitorChartMgr.intradayCtlMap;
 export const limitUpChartMgr = new ChartRowManager({
   prefix: 'lu-',
   hasIntraday: true,
+  onIntradayLoaded: onDisplayedIntraday,
   canRefreshKline: () => state.limitUp.autoRefreshEnabled && !state.limitUp.autoRefreshPausedBySchedule,
   klineHeight: 360,
   intradayHeight: 360,
@@ -449,6 +513,7 @@ export const momentumChartCtlMap = momentumChartMgr.klineCtlMap;
 
 export const limitUpCtrl = createLimitUpController({
   getState: () => state,
+  getAuctionLookup: date => auctionLookup(date),
   limitUpChartMgr,
   onToggleTheme: handleToggleTheme,
   onNavigate: (path) => navigate(path),
@@ -481,7 +546,8 @@ let appRouter = null;
 export function renderMonitorPage(root) {
   if (!root) return;
   root.innerHTML = '';
-  const settings = createSettingsView();
+  const settings = createSettingsView({status:auctionStatus, canChooseDirectory:typeof globalThis.showDirectoryPicker==='function',
+    onChoose:chooseAuctionDirectory,onImport:importPrivateAuctionFiles,onClear:clearPrivateAuctionFiles});
   const header = renderHeaderView({
     currentTheme: getCurrentTheme(),
     onToggleTheme: handleToggleTheme,
@@ -619,6 +685,7 @@ function updateWatchHeaderCheckbox() {
 function watchTableOptions() {
   return {
     watchList: state.watchList,
+    auctionLookup:auctionLookup(),
     quotesMap: state.quotes,
     selectedSet: state.selected,
     subscribedSet: state.subscribed,
@@ -1163,6 +1230,8 @@ async function warmTradeCalendar() {
     state.tradingDates = dates;
     state.limitUp.tradingDates = dates;
     limitUpCtrl.refreshDateMeta();
+    refreshAuctionDisplays();
+    refreshAuctionData();
     return dates;
   } catch {
     return state.tradingDates || state.limitUp.tradingDates || [];
@@ -1478,7 +1547,7 @@ const monitorCtrl = createMonitorController({
     try { updateChartLastTickMulti(); } catch (error) { console.warn('updateChartLastTickMulti failed:', error); }
   },
   onRefresh: () => {
-    updateWatchQuotes(state.quotes);
+    updateWatchQuotes(state.quotes,auctionLookup());
     for (const item of state.momentum.items || []) if (state.quotes.has(item.code)) updateMomentumQuoteCells(item.code);
     applyLiveTicksToLimitUp();
   },
@@ -1511,6 +1580,7 @@ function handleMonitorAutoRefreshToggle(enabled) {
 }
 
 function applyDataRefreshSchedule() {
+  refreshAuctionData();
   const allowed = isDataAutoRefreshAllowedNow();
   const prevMonitorPaused = state.autoRefreshPausedBySchedule;
   const prevLimitUpPaused = state.limitUp.autoRefreshPausedBySchedule;
@@ -1618,6 +1688,7 @@ export function startApp(root) {
     root
   );
   appRouter.start();
+  refreshAuctionData();
 }
 
 export function stopApp() {
@@ -1634,6 +1705,8 @@ export function stopApp() {
     appRouter = null;
   }
   monitorCtrl.stop();
+  cachedAuctionLoader.stop();
+  viewedAuctionBook.clear();
   stopMomentumScan();
   stopMonitorTimer();
   stopLimitUpTimer();

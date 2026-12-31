@@ -1,0 +1,139 @@
+import { createOpeningAuctionBook, createViewedTencentAuctionBook, monitorAuctionDate, openingRatioDisplay } from '../src/js/services/auctionRatio.js';
+import { createCachedAuctionLoader } from '../src/js/services/cachedAuctionLoader.js';
+import { getLimitUpViewGroups } from '../src/js/limitUpView.js';
+import { createAuctionDirectory } from '../src/js/services/auctionDirectory.js';
+import { fetchTradeCalendar, clearTradeCalendarCache, supportsCachedOpeningReference, hasVerifiedTradeCalendar } from '../src/js/tradeCalendar.js';
+import { writeCache, cachePath } from '../server/cacheStore.js';
+import { intradayArchiveParts, getCachedOpeningReference } from '../server/intradayService.js';
+import { stat } from 'node:fs/promises';
+import { createAppServer } from '../server/index.js';
+import { request } from 'node:http';
+
+const DAYS=['2024-12-30','2024-12-31','2025-01-02','2025-01-03'];
+const prior=DAYS[1], current=DAYS[2], code='sh600519', now=new Date('2025-01-02T08:00:00Z');
+const points=(day,volume,source='tencent-minute',symbol=code, time='09:30')=>({code:symbol,source,items:[
+  {time:Date.parse(day+'T'+time+':00Z')/1000,volume}
+]});
+const privateDoc=(day,prev,volume, opts={})=>({
+  schemaVersion:1,kind:'final-auction-archive-v1',privateUseOnly:true,tradeDate:day,previousTradingDate:prev,
+  records:[{code,open:{status:volume===0?'no-execution':'reported',time:volume===0?null:'09:25:00',
+    volume,unit:'lot',providerId:'licensed-fixture',authorizationRef:'test-only',precision:'as-reported',
+    capturedAt:day+'T07:30:00Z',privateAnalysisPermitted:true,...opts}}]
+});
+
+QUnit.module('Opening-call ratios from licensed files or existing Tencent cache',()=>{
+  QUnit.test('verified adjacent exchange day, holiday, and two actual totals', t=>{
+    t.equal(monitorAuctionDate(new Date('2025-01-01T08:00Z'),DAYS,true),prior);
+    t.equal(monitorAuctionDate(new Date('2025-01-01T08:00Z'),DAYS,false),'2025-01-01');
+    const book=createOpeningAuctionBook();
+    book.importFiles([privateDoc(prior,DAYS[0],100),privateDoc(current,prior,250)],now);
+    t.deepEqual(book.lookupFor(current,DAYS,true)(code),{value:2.5,reference:false,day:current,previousDay:prior});
+    t.equal(openingRatioDisplay(book.lookupFor(current,DAYS,true)(code)).text,'2.50');
+    t.strictEqual(book.lookupFor(current,[DAYS[0],current],true)(code),null,'calendar mismatch is not guessed');
+    const zero=createOpeningAuctionBook();
+    zero.importFiles([privateDoc(prior,DAYS[0],0),privateDoc(current,prior,250)],now);
+    t.strictEqual(zero.lookupFor(current,DAYS,true)(code),null);
+    t.true(zero.blocksReference(code,current));
+    const numerator=createOpeningAuctionBook();
+    numerator.importFiles([privateDoc(prior,DAYS[0],100),privateDoc(current,prior,0)],now);
+    t.equal(numerator.lookupFor(current,DAYS,true)(code).value,0);
+    t.throws(()=>book.importFiles([privateDoc(current,prior,251)],now),/冲突/);
+    t.equal(book.lookupFor(current,DAYS,true)(code).value,2.5);
+    t.throws(()=>createOpeningAuctionBook().importFiles([privateDoc(current,prior,12,{privateAnalysisPermitted:false})],now),/许可/);
+    t.throws(()=>createOpeningAuctionBook().importFiles([privateDoc(current,prior,12,{time:'09:24:59'})],now),/最终/);
+    const mixed=createOpeningAuctionBook();
+    mixed.importFiles([privateDoc(prior,DAYS[0],100),privateDoc(current,prior,250,{unit:'share'})],now);
+    t.strictEqual(mixed.lookupFor(current,DAYS,true)(code),null,'no mixed units');
+  });
+  QUnit.test('Tencent-eligible first point only and uncertain reference marked',t=>{
+    const book=createViewedTencentAuctionBook();
+    t.false(book.observe(points(prior,50,'eastmoney-trends2'),prior),'restricted provider ignored');
+    t.false(book.observe(points(prior,50,'tencent-5day',code,'09:25'),prior),'not virtual/other phase');
+    t.true(book.observe(points(prior,100,'tencent-5day'),prior));
+    t.false(book.observe({...points(current,999),stale:true},current));
+    t.true(book.observe(points(current,200),current));
+    t.false(book.observe(points(current,200),current),'same point no rerender');
+    t.equal(openingRatioDisplay(book.lookupFor(current,DAYS,true)(code)).text,'≈2.00');
+    t.strictEqual(book.lookupFor(current,DAYS,false)(code),null);
+    t.strictEqual(book.lookupFor(current,[DAYS[0],current],true)(code),null);
+    t.strictEqual(book.lookupFor(current,DAYS,true)('sz000001'),null);
+  });
+  QUnit.test('no additional timer, isolated requests with bounded parallelism and one late retry',async t=>{
+    const calls=[];let running=0,max=0,clock=new Date('2025-01-02T01:25:00Z');
+    const book=createViewedTencentAuctionBook(), symbols=Array.from({length:25},(_,i)=>'sh600'+String(i).padStart(3,'0'));
+    const loader=createCachedAuctionLoader({clock:()=>clock,has:book.has,observe:book.observe,
+      fetch:async(c,d)=>{calls.push([c,d]);max=Math.max(max,++running);await Promise.resolve();running--;return points(d,10,'tencent-minute',c);}
+    });
+    await loader.check(symbols,current,DAYS,true); t.equal(calls.length,0,'no pre-match request');
+    clock=new Date('2025-01-02T01:30:00Z');
+    await loader.check([...symbols,'sh000001','hk00005'],current,DAYS,true);
+    t.equal(calls.length,40); t.equal(max,3);
+    await loader.check(symbols,current,DAYS,true);t.equal(calls.length,50);
+    await loader.check(symbols,current,DAYS,true);t.equal(calls.length,50,'no reread on every tick');
+    let misses=0;
+    const miss=createCachedAuctionLoader({clock:()=>clock,has:()=>false,observe:()=>false,fetch:async()=>{misses++;return null;}});
+    await miss.check([code],current,DAYS,true);await miss.check([code],current,DAYS,true);t.equal(misses,2);
+    clock=new Date('2025-01-02T07:20:00Z');await miss.check([code],current,DAYS,true);await miss.check([code],current,DAYS,true);t.equal(misses,4);
+    loader.stop();miss.stop();
+  });
+  QUnit.test('selected private folder automatically reads today and explicit prior only',async t=>{
+    const book=createOpeningAuctionBook(), opened=[];
+    const docs=new Map([[current+'.json',privateDoc(current,prior,250)],[prior+'.json',privateDoc(prior,DAYS[0],100)]]);
+    let granted=false;
+    const handle={queryPermission:async()=>granted?'granted':'denied',requestPermission:async()=>{granted=true;return 'granted';},
+      getFileHandle:async name=>{opened.push(name);if(!docs.has(name))throw Object.assign(new Error('missing'),{name:'NotFoundError'});
+        const content=JSON.stringify(docs.get(name));return {getFile:async()=>({size:content.length,lastModified:1,text:async()=>content})};}};
+    const reader=createAuctionDirectory(book,{clock:()=>now,loadHandle:async()=>handle,saveHandle:async()=>{}});
+    t.false(await reader.poll(current));t.equal(opened.length,0);
+    await reader.attach();
+    t.true(await reader.poll(current,{force:true}));
+    t.deepEqual(opened,[current+'.json',current+'.reference.json',prior+'.json',prior+'.reference.json']);
+    t.equal(book.lookupFor(current,DAYS,true)(code).value,2.5);
+    t.false(await reader.poll(current));t.equal(opened.length,4);
+    await reader.clear();t.strictEqual(book.lookupFor(current,DAYS,true)(code),null);
+  });
+  QUnit.test('cache-only real service and HTTP path do not write/touch existing snapshots or read other sources',async t=>{
+    const c='sh600171', other='sh600172', sourceDate='2024-12-31', dateKey='20241231';
+    const parts=intradayArchiveParts(c,dateKey);
+    await writeCache(parts,{generatedAt:Date.parse(sourceDate+'T02:00:00Z'),data:points(sourceDate,123,'tencent-5day',c)},{skipPrune:true});
+    await writeCache(intradayArchiveParts(other,dateKey),{generatedAt:Date.parse(sourceDate+'T02:00:00Z'),data:points(sourceDate,99,'eastmoney-trends2',other)},{skipPrune:true});
+    const before=await stat(cachePath(...parts));
+    const got=await getCachedOpeningReference({code:c,date:sourceDate,now});
+    t.equal(got.data.items[0].volume,123);t.deepEqual(Object.keys(got.data.items[0]).sort(),['time','volume']);
+    t.deepEqual((await getCachedOpeningReference({code:other,date:sourceDate,now})).data.items,[]);
+    const server=createAppServer();
+    try {
+      await new Promise(done=>server.listen(0,'127.0.0.1',done));
+      const get=path=>new Promise((resolve,reject)=>{const req=request({host:'127.0.0.1',port:server.address().port,path},res=>{let body='';res.on('data',d=>{body+=d;});res.on('end',()=>resolve({status:res.statusCode,json:JSON.parse(body)}));});req.on('error',reject);req.end();});
+      const response=await get('/api/cache/intraday?cachedOpeningReference=1&auctionCode='+c+'&auctionDate='+sourceDate);
+      t.equal(response.status,200);t.equal(response.json.data.items[0].volume,123);
+      const absent=await get('/api/cache/intraday?cachedOpeningReference=1&auctionCode=sh600173&auctionDate='+sourceDate);
+      t.deepEqual(absent.json.data.items,[]);t.equal(absent.status,200);
+      t.equal((await get('/api/cache/intraday?cachedOpeningReference=1&auctionCode=sh600171&auctionDate=2024-02-30')).status,400);
+      const after=await stat(cachePath(...parts));t.equal(after.mtimeMs,before.mtimeMs);t.equal(after.size,before.size);
+    }finally{await new Promise(done=>server.close(done));}
+  });
+  QUnit.test('opening ratio sorting respects missing and pinned rows without using day ratio',t=>{
+    const items=[{code:'sh600001',volumeRatio:99},{code:'sh600002',volumeRatio:1},{code:'sh600003',volumeRatio:8},{code:'sh600004',volumeRatio:15}];
+    const values=new Map([['sh600002',{value:0}],['sh600003',{value:2}],['sh600004',{value:1}]]);
+    const state={items,groups:[{key:'1',label:'first',items}],pinnedCodes:new Set(['sh600004']),
+      groupSort:{'1':{key:'auctionRatio',direction:'desc'}},auctionLookup:code=>values.get(code)};
+    t.deepEqual(getLimitUpViewGroups(state).map(g=>g.items.map(i=>i.code)),[['sh600004'],['sh600003','sh600002','sh600001']]);
+    state.groupSort['1'].direction='asc';
+    t.deepEqual(getLimitUpViewGroups(state)[1].items.map(i=>i.code),['sh600002','sh600003','sh600001']);
+  });
+  QUnit.test('old calendar backend cannot enable cache-only requests',async t=>{
+    const original=globalThis.fetch;
+    try{
+      clearTradeCalendarCache();
+      globalThis.fetch=async()=>({ok:true,json:async()=>({ok:true,data:{dates:DAYS}})});
+      await fetchTradeCalendar();t.true(hasVerifiedTradeCalendar());t.false(supportsCachedOpeningReference());
+      clearTradeCalendarCache();
+      globalThis.fetch=async()=>({ok:true,json:async()=>({ok:true,data:{dates:DAYS,cachedOpeningReference:true}})});
+      await fetchTradeCalendar();t.true(supportsCachedOpeningReference());
+      clearTradeCalendarCache();
+      globalThis.fetch=async()=>({ok:true,json:async()=>({ok:true,stale:true,data:{dates:DAYS,cachedOpeningReference:true}})});
+      await fetchTradeCalendar();t.false(hasVerifiedTradeCalendar(),'stale calendar never establishes the predecessor');
+    }finally{globalThis.fetch=original;clearTradeCalendarCache();}
+  });
+});

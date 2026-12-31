@@ -348,11 +348,19 @@ export async function fetchIntraday(code, opts = {}) {
     return fetchFuturesIntraday(code, opts);
   }
   const usp = new URLSearchParams();
-  usp.set('code', code);
-  if (opts.date) usp.set('date', opts.date);
-  if (opts.name) usp.set('name', opts.name);
-  if (opts.prevClose !== undefined && opts.prevClose !== null) usp.set('prevClose', String(opts.prevClose));
-  if (opts.allowLatestTickSource === false) usp.set('allowLatestTickSource', '0');
+  if (opts.cachedOpeningReference === true) {
+    // An old backend which does not understand this mode receives no normal
+    // code/date, so it fails without falling into an upstream quote request.
+    usp.set('cachedOpeningReference','1');
+    usp.set('auctionCode',code);
+    usp.set('auctionDate',opts.date || '');
+  } else {
+    usp.set('code', code);
+    if (opts.date) usp.set('date', opts.date);
+    if (opts.name) usp.set('name', opts.name);
+    if (opts.prevClose !== undefined && opts.prevClose !== null) usp.set('prevClose', String(opts.prevClose));
+    if (opts.allowLatestTickSource === false) usp.set('allowLatestTickSource', '0');
+  }
   const res = await fetch(`/api/cache/intraday?${usp.toString()}`, { signal: opts.signal });
   return _fromServerEnvelope(await _readServerJson(res), 'intraday');
 }

@@ -112,6 +112,7 @@ export function hasLimitUpMetadata(item) {
 export function createLimitUpController(appContext) {
   const {
     getState,
+    getAuctionLookup = () => () => null,
     limitUpChartMgr,
     onToggleTheme,
     onNavigate,
@@ -147,6 +148,7 @@ export function createLimitUpController(appContext) {
   function patchLimitUpQuoteCells() {
     if (!limitUpRootEl) return false;
     const lu = getLimitUpState();
+    lu.auctionLookup = getAuctionLookup(lu.selectedDate);
     if (!patchLimitUpRows(limitUpRootEl, lu)) {
       return false;
     }
@@ -157,6 +159,7 @@ export function createLimitUpController(appContext) {
   function rerenderLimitUpPage() {
     if (!limitUpRootEl) return;
     const lu = getLimitUpState();
+    lu.auctionLookup = getAuctionLookup(lu.selectedDate);
     const visible = new Set(getLimitUpViewGroups(lu).flatMap(g => g.items.map(item => item.code)));
     for (const code of [...lu.selectedCodes]) if (!visible.has(code)) lu.selectedCodes.delete(code);
     for (const code of [...lu.expandedCodes]) if (!visible.has(code)) closeLimitUpChart(code, { render: false });
@@ -481,7 +484,7 @@ export function createLimitUpController(appContext) {
   }
 
   function handleLimitUpSortChange(key) {
-    const allowed = ['count', 'pct', 'time', 'amount', 'price', 'open', 'volumeRatio', 'break'];
+    const allowed = ['count', 'pct', 'time', 'amount', 'price', 'open', 'volumeRatio', 'auctionRatio', 'break'];
     if (!allowed.includes(key)) return;
     const lu = getLimitUpState();
     lu.sortKey = key;
@@ -490,7 +493,7 @@ export function createLimitUpController(appContext) {
   }
 
   function handleLimitUpGroupSort(groupKey, key) {
-    const allowed = ['count', 'pct', 'time', 'amount', 'price', 'open', 'volumeRatio', 'break'];
+    const allowed = ['count', 'pct', 'time', 'amount', 'price', 'open', 'volumeRatio', 'auctionRatio', 'break'];
     if (!groupKey || !allowed.includes(key)) return;
     const lu = getLimitUpState();
     const current = (lu.groupSort && lu.groupSort[groupKey]) || null;

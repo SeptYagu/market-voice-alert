@@ -4,7 +4,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { getCachedTradeCalendar } from './calendarService.js';
-import { getCachedIntraday } from './intradayService.js';
+import { getCachedIntraday, getCachedOpeningReference } from './intradayService.js';
 import { recordChartView, startIntradayArchiveScheduler } from './intradayArchiveJob.js';
 import { getCachedKline } from './klineService.js';
 import { getCachedLimitUp, getCachedLimitUpReasons } from './limitUpService.js';
@@ -153,6 +153,13 @@ export async function handleCacheRequest(req, res) {
     }
 
     if (path === '/api/cache/intraday') {
+      if (url.searchParams.get('cachedOpeningReference') === '1') {
+        const result = await getCachedOpeningReference({
+          code: url.searchParams.get('auctionCode'), date: url.searchParams.get('auctionDate')
+        });
+        jsonResponse(res, 200, okEnvelope(result));
+        return;
+      }
       recordChartView(url.searchParams.get('code'));
       const result = await getCachedIntraday({
         code: url.searchParams.get('code'),
@@ -200,7 +207,7 @@ export async function handleCacheRequest(req, res) {
       const result = await getCachedTradeCalendar({
         signal: undefined
       });
-      jsonResponse(res, 200, okEnvelope(result));
+      jsonResponse(res, 200, okEnvelope({ ...result, data:{ ...result.data, cachedOpeningReference:true } }));
       return;
     }
 

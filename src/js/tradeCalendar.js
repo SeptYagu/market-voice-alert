@@ -4,6 +4,13 @@ const CALENDAR_URL = '/api/aktools/api/public/tool_trade_date_hist_sina';
 const CACHE_CALENDAR_URL = '/api/cache/calendar/trade-dates';
 let calendarPromise = null;
 let cachedDates = null;
+let verifiedDates = false;
+let cacheReferenceSupported = false;
+let freshSourceCalendar = false;
+
+export function supportsCachedOpeningReference() { return cacheReferenceSupported; }
+
+export function hasVerifiedTradeCalendar() { return verifiedDates; }
 
 function _toDateString(raw) {
   if (raw === null || raw === undefined) return '';
@@ -58,11 +65,13 @@ export async function fetchTradeCalendar(opts = {}) {
       return fetchAktoolsTradeCalendar(opts.signal);
     })
     .then((dates) => {
+      verifiedDates = dates.length > 0 && freshSourceCalendar;
       cachedDates = dates.length ? dates : _fallbackTradingDatesAround();
       return cachedDates;
     })
     .catch((e) => {
       if (e && e.name === 'AbortError') throw e;
+      verifiedDates = false;
       cachedDates = _fallbackTradingDatesAround();
       return cachedDates;
     })
@@ -80,6 +89,8 @@ async function fetchCachedTradeCalendar(signal) {
     ? json.data.dates
     : [];
   if (!dates.length) throw new Error('shared trade calendar cache failed');
+  cacheReferenceSupported = json.data.cachedOpeningReference === true;
+  freshSourceCalendar = json.stale !== true;
   return dates;
 }
 
@@ -87,12 +98,17 @@ async function fetchAktoolsTradeCalendar(signal) {
   return await fetch(CALENDAR_URL, { signal })
     .then(async (res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return parseTradeCalendar(await res.json());
+      const dates=parseTradeCalendar(await res.json());
+      freshSourceCalendar = dates.length > 0;
+      return dates;
     });
 }
 
 export function clearTradeCalendarCache() {
   cachedDates = null;
+  verifiedDates = false;
+  cacheReferenceSupported = false;
+  freshSourceCalendar = false;
   calendarPromise = null;
 }
 
