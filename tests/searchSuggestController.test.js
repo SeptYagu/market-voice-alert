@@ -190,6 +190,49 @@ QUnit.module('搜索联想控制器测试 (S10–S13 交互与生命周期)', (h
     t.equal(polling.size, 0);
   });
 
+  for (const retry of [false, true]) {
+    QUnit.test(`词典${retry ? '重试后按 Esc' : '加载时移焦到添加按钮'}，迟到响应不重启快照轮询`, async t => {
+      let resolveDictionary, attempts = 0, polls = 0, requests = 0;
+      const ctrl = createSearchSuggestController({
+        inputElement: inputEl, dropdownElement: dropdownEl,
+        timers: {
+          ...createMockTimers(),
+          setInterval() { polls++; return 1; },
+          clearInterval() { polls--; }
+        },
+        fetchFn(url) {
+          if (url.includes('/spot/latest')) {
+            requests++;
+            return Promise.resolve({ ok: false });
+          }
+          attempts++;
+          if (retry && attempts === 1) return Promise.resolve({ ok: false, status: 503 });
+          return new Promise(resolve => { resolveDictionary = () => resolve(mockFetch(url)); });
+        }
+      });
+      container.className = 'add-row';
+      const add = document.createElement('button');
+      container.appendChild(add);
+      ctrl.bindEvents();
+      inputEl.value = 'gzmt';
+      inputEl.focus();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      if (retry) {
+        dropdownEl.querySelector('#suggest-retry-btn').click();
+        inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      }
+      add.focus();
+      const before = requests;
+      t.equal(polls, 0);
+      resolveDictionary();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      t.equal(polls, 0, '不再定时刷新');
+      t.equal(requests, before, '不会因异步结果额外请求');
+      t.false(ctrl.getState().isOpen);
+      ctrl.destroy();
+    });
+  }
+
   QUnit.test('快照定时刷新不清除已选中的搜索建议', async (t) => {
     let refreshSnapshot;
     const timers = {

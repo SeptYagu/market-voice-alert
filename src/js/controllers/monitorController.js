@@ -126,12 +126,19 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
     };
     preloadTimer = timers.setTimeout(next, 0);
   }
+  function syncWatchList(state) {
+    state.watchList = storage.get();
+    // 另一个标签页可能删除了本页展开的标的。移除行前必须释放原图表和定时器。
+    const wanted = new Set(state.watchList);
+    for (const code of state.expandedCodes || []) if (!wanted.has(code)) onRemove(code);
+    for (const code of state.selected || []) if (!wanted.has(code)) state.selected.delete(code);
+  }
   function addCodes(codes) {
     const state = getState();
     const existing = new Set(state.watchList);
     const added = [...new Set(codes)].filter(code => !existing.has(code));
     if (added.length) storage.add(added.length === 1 ? added[0] : added);
-    state.watchList = storage.get();
+    syncWatchList(state);
     return added;
   }
   function removeCodes(codes) {
@@ -144,7 +151,7 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
       delete state.alertStates[code];
       onRemove(code);
     }
-    state.watchList = storage.get();
+    syncWatchList(state);
   }
   return { refresh, preload, getRefreshCodes, startChecker, stop, stopTimer, applySchedule, addCodes, removeCodes,
     inspect: () => ({

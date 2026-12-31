@@ -58,13 +58,15 @@ export function createSearchSuggestController(options = {}) {
     } catch (err) {
       dictionaryLoading = false;
       dictionaryError = err && err.message ? err.message : String(err);
+      stopSpotRefreshLoop();
       renderDropdown();
       return;
     }
     dictionary = loadedDict;
     dictionaryLoading = false;
     dictionaryError = null;
-    if (currentQuery && isOpen) {
+    // 失焦会立即停用搜索，但下拉为处理点击会延迟关闭。迟到的词典不能重启轮询。
+    if (currentQuery && isOpen && spotRefreshTimer !== null) {
       try {
         runSearch(currentQuery);
       } catch (err) {
@@ -188,12 +190,8 @@ export function createSearchSuggestController(options = {}) {
           e.stopPropagation();
           dictionary = null;
           dictionaryError = null;
-          initDictionary().then(() => {
-            if (inputElement && inputElement.value) {
-              runSearch(inputElement.value);
-            }
-          });
           inputElement?.focus();
+          runSearch(inputElement?.value);
         });
       }
       return;
@@ -345,7 +343,7 @@ export function createSearchSuggestController(options = {}) {
     }
 
     // 空输入、批量粘贴和直接回车添加均无需拉取全市场快照。
-    startSpotRefreshLoop();
+    if (!dictionaryError) startSpotRefreshLoop();
     if (!dictionary && !dictionaryLoading && !dictionaryError) {
       initDictionary();
     }
@@ -678,6 +676,10 @@ export function createSearchSuggestController(options = {}) {
     debounceTimer = null;
     // 如果焦点移向同一组件内的按钮 (如 + 添加按钮)，不立即丢弃目标
     if (e.relatedTarget && e.relatedTarget.closest('.add-row')) {
+      if (dictionaryLoading) {
+        isOpen = false;
+        renderDropdown();
+      }
       return;
     }
     if (blurTimer) timers.clearTimeout(blurTimer);

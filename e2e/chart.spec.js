@@ -199,6 +199,27 @@ test.describe('K 线图展开', () => {
     expect(await first.evaluate((row, canvases) => canvases.every(el => row.contains(el)), original)).toBe(true);
   });
 
+  test('回读其他标签页的自选删除后，再添加同一标的能正常展开', async ({ page }) => {
+    await page.goto('/');
+    const add = async codes => {
+      await page.fill('#code-input', codes);
+      await page.press('#code-input', 'Enter');
+    };
+    await add('sh600519,sz000858');
+    const trigger = page.locator('tr[data-code="sh600519"] .chart-trigger');
+    await trigger.click();
+    await expect(page.locator('#chart-status-sh600519')).toContainText('根');
+    await page.evaluate(() => localStorage.setItem('stock_watch_list', JSON.stringify(['sz000858'])));
+    await add('sh688981');
+    await expect(trigger).toHaveCount(0);
+    await add('sh600519');
+    await expect(trigger).toHaveAttribute('aria-expanded', 'false');
+    await trigger.click();
+    await expect(page.locator('#chart-status-sh600519')).toContainText('根');
+    await expect(page.locator('#chart-host-sh600519 canvas:visible').first()).toBeVisible();
+    await expect(page.locator('#intraday-chart-host-sh600519 canvas:visible').first()).toBeVisible();
+  });
+
   test('强势股图表在开关其他图表时保留原有画布', async ({ page }) => {
     await page.route('**/api/cache/momentum/ten-day**', route => route.fulfill({ json: {
       ok: true, data: { status: 'complete', date: '20260605', items: [
