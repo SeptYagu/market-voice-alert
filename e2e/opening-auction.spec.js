@@ -86,6 +86,7 @@ test('main watchlist prewarms yesterday, shows explicitly virtual preview then c
   let phase='closed';
   await page.route('**/api/tencent**',route=>{
     quoteRequests.push([phase,route.request().url()]);
+    if(phase==='denied')return route.fulfill({status:429,body:'synthetic explicit provider rate limit'});
     const fields=Array(90).fill('');
     [fields[1],fields[2],fields[3],fields[4],fields[5],fields[6],fields[30],fields[35],fields[36]]=[
       'Fixture','600519','10','10','10','1000','20261231161500','10/1000/1000000','1000'];
@@ -108,13 +109,21 @@ test('main watchlist prewarms yesterday, shows explicitly virtual preview then c
   await expect(ratio).toHaveText('虚≈5.00');
   await expect(ratio).toHaveAttribute('title',/虚拟匹配量.*非真实成交/);
   await expect(price).toHaveText('10.00');
+  await expect(page.locator('#status-bar')).toContainText('行情自动刷新暂停');
+  await expect(page.locator('#status-bar')).toContainText('竞价量比观察中');
   phase='final';await page.clock.fastForward(10*60*1000);
   await expect(ratio).toHaveText('≈2.50');
   await expect(ratio).toHaveAttribute('title',/盘前成交快照.*09:25:02.*2027-01-04.*2026-12-31/);
   await expect(price).toHaveText('10.00');
   expect(cacheRequests).toEqual([dates[1]]);
   expect(quoteRequests.filter(([p])=>p==='virtual'||p==='final').every(([,url])=>url.endsWith('q=sh600519'))).toBe(true);
-  phase='trading';await page.clock.fastForward(5*60*1000);
+  phase='denied';await page.clock.fastForward(60*1000);
+  await expect.poll(()=>quoteRequests.filter(([p])=>p==='denied').length).toBe(1);
+  await expect(ratio).toHaveText('≈2.50');
+  await page.clock.fastForward(60*1000);
+  expect(quoteRequests.filter(([p])=>p==='denied').length).toBe(1);
+  await expect(page.locator('#status-bar')).toContainText('竞价专用观察已停止');
+  phase='trading';await page.clock.fastForward(3*60*1000);
   await expect(price).toHaveText('11.30');
   await expect(ratio).toHaveText('≈2.50');
 });

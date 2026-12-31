@@ -744,7 +744,10 @@ function renderStatus() {
   if (state.selected.size) parts.push(`已选 ${state.selected.size}`);
   if (state.subscribed.size) parts.push(`订阅 ${state.subscribed.size}`);
   if (state.voice.enabled) parts.push(state.voicePausedBySchedule ? '智能暂停' : '定时播报已启用');
-  if (state.autoRefreshEnabled && state.autoRefreshPausedBySchedule) parts.push('行情自动刷新暂停');
+  if (state.autoRefreshEnabled && state.autoRefreshPausedBySchedule) {
+    parts.push('行情自动刷新暂停');
+    if(openingQuoteWatchWindow())parts.push(auctionStatus.includes('本交易日停止')?'竞价专用观察已停止':'竞价量比观察中');
+  }
   if (state.alert.enabled) parts.push(`提醒 ±${state.alert.threshold}%`);
   if (state.loading) parts.push('加载中...');
   if (state.lastUpdate) {
@@ -1279,9 +1282,9 @@ function openingQuoteWatchWindow(now=new Date()) {
   return hasVerifiedTradeCalendar() && getMarketSession(now,state.tradingDates)==='opening-auction' &&
     state.watchList.some(isAuctionStock);
 }
-function isSharedQuoteAutoRefreshAllowedNow(allowed = isDataAutoRefreshAllowedNow()) {
-  const now=new Date();
-  return isExistingSharedQuoteAutoRefreshAllowedNow(allowed,now)||openingQuoteWatchWindow(now);
+function applySharedQuoteSchedule(allowed=isDataAutoRefreshAllowedNow(),visible=true) {
+  const now=new Date(),ordinary=isExistingSharedQuoteAutoRefreshAllowedNow(allowed,now);
+  monitorCtrl.applySchedule(ordinary,visible,{openingOnly:!ordinary&&openingQuoteWatchWindow(now)});
 }
 function selectScheduledQuoteRequest(codes) {
   const now=new Date();
@@ -1557,7 +1560,11 @@ const monitorCtrl = createMonitorController({
   fetchQuotes, fetchKline,
   selectScheduledRequest:selectScheduledQuoteRequest,
   fetchOpeningQuotes:fetchTencent,
-  onOpeningQuotes: quotes => {observeOpeningQuotes(quotes);refreshAuctionDisplays();},
+  onOpeningQuotes: (quotes,denial) => {
+    if(denial)setAuctionStatus('竞价专用观察收到 HTTP '+denial+'，本交易日停止该取数；原行情不变');
+    else if(quotes.length&&auctionStatus.startsWith('竞价专用观察收到 HTTP'))setAuctionStatus('盘前竞价观察已恢复');
+    observeOpeningQuotes(quotes);refreshAuctionDisplays();
+  },
   storage: { get: getWatchList, add: addToWatchList, remove: removeFromWatchList },
   onRemove: code => {
     monitorChartMgr.destroyCharts(code);
@@ -1587,7 +1594,7 @@ function updateMomentumQuoteCells(code) {
   momentumCtrl.updateQuoteCells(code);
 }
 
-function restartTimer() { monitorCtrl.applySchedule(isSharedQuoteAutoRefreshAllowedNow()); }
+function restartTimer() { applySharedQuoteSchedule(); }
 function stopMonitorTimer() { monitorCtrl.stopTimer(); }
 
 function handleMonitorAutoRefreshToggle(enabled) {
@@ -1613,7 +1620,7 @@ function applyDataRefreshSchedule() {
 
   // 主监控页与涨停看板均依赖全局 state.quotes 共享行情流与活跃图表订阅，保持后台轮询
   const needsSharedQuotes = true;
-  monitorCtrl.applySchedule(isSharedQuoteAutoRefreshAllowedNow(allowed), needsSharedQuotes);
+  applySharedQuoteSchedule(allowed,needsSharedQuotes);
 
   if (state.limitUp.autoRefreshEnabled && hasLimitUpRoot) {
     if (!allowed) {

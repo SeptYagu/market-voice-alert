@@ -60,6 +60,22 @@ QUnit.module('Opening-time Tencent quote candidate, isolated pending real market
     t.equal(book.lookupFor(day,dates,true,viewed,time('12:00:00'))(code).value,2.5,'retain actually received earlier observation');
     t.strictEqual(book.lookupFor(day,dates,false,viewed,time('09:25:05'))(code),null);
   });
+  QUnit.test('explicit Tencent denial stops newly added auction-only polling for this session without touching normal refresh',async t=>{
+    const state={watchList:['sh600519'],subscribed:new Set(),quotes:new Map(),limitUp:{items:[]},expandedCodes:new Set(),
+      refreshInterval:10000,autoRefreshEnabled:true,autoRefreshPausedBySchedule:true,failedCodes:[]};
+    let clock=time('09:15:00'),timer,attempts=0,normal=0;const notices=[];
+    const ctrl=createMonitorController({getState:()=>state,clock:()=>clock,fetchQuotes:async()=>{normal++;return {quotes:[]};},
+      selectScheduledRequest:codes=>({codes,openingOnly:true}),
+      fetchOpeningQuotes:async()=>{attempts++;throw new Error('HTTP 429');},
+      onOpeningQuotes:(q,denial)=>{if(denial)notices.push(denial);},
+      timers:{setInterval:fn=>{timer=fn;return 1;},clearInterval:()=>{}},storage:{}});
+    ctrl.applySchedule(false,true,{openingOnly:true});await Promise.resolve();await Promise.resolve();
+    t.equal(attempts,1);t.deepEqual(notices,['429']);t.true(state.autoRefreshPausedBySchedule,'original quote and chart refresh remain paused');
+    await timer();await timer();t.equal(attempts,1,'same day refusal does not trigger retries');
+    await ctrl.refresh();t.equal(normal,1,'normal explicitly requested quote path remains unchanged');
+    clock=new Date('2027-01-05T01:15:00Z');await timer();t.equal(attempts,2,'new trading day is a new bounded observation');
+    ctrl.stop();
+  });
   QUnit.test('scheduled newly-enabled polling only the selected Tencent observer, not normal quote/alert state',async t=>{
     const state={watchList:['sh600519','hk00005'],subscribed:new Set(),quotes:new Map(),momentum:{items:[{code:'sh600000'}]},
       limitUp:{items:[],expandedCodes:new Set()},expandedCodes:new Set(),refreshInterval:10000,autoRefreshEnabled:true,autoRefreshPausedBySchedule:true,failedCodes:[]};
@@ -69,8 +85,8 @@ QUnit.module('Opening-time Tencent quote candidate, isolated pending real market
       fetchOpeningQuotes:async c=>{auction.push(c);return [{code:'sh600519'}];},
       onOpeningQuotes:q=>{observed+=q.length;},onQuotes:()=>{throw Error('normal pipeline must not be called');},
       timers:{setInterval:fn=>{timer=fn;return 1;},clearInterval:()=>{}},storage:{}});
-    ctrl.applySchedule(true);await Promise.resolve();await Promise.resolve();
-    t.deepEqual(auction,[['sh600519']]);t.equal(observed,1);t.equal(normal,0);t.equal(state.quotes.size,0);
+    ctrl.applySchedule(false,true,{openingOnly:true});await Promise.resolve();await Promise.resolve();
+    t.deepEqual(auction,[['sh600519']]);t.equal(observed,1);t.equal(normal,0);t.equal(state.quotes.size,0);t.true(state.autoRefreshPausedBySchedule,'original normal quote gate unchanged');
     await timer();await Promise.resolve();await Promise.resolve();
     t.deepEqual(auction,[['sh600519'],['sh600519']]);t.equal(normal,0);
     ctrl.stop();

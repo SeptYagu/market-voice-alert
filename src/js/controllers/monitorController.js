@@ -12,6 +12,7 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
   let checker = null;
   let lifecycle = 0;
   let inFlight = false;
+  let openingDeniedDay = null;
   function getRefreshCodes() {
     const state = getState();
     const codes = new Set([...(state.watchList || []), ...(state.subscribed || [])]);
@@ -37,6 +38,10 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
     const plan = scheduled ? selectScheduledRequest(allCodes) : {codes:allCodes};
     const codes = plan.codes;
     if (!codes.length || (plan.openingOnly && inFlight)) return;
+    if(plan.openingOnly && openingDeniedDay===getBeijingDate(clock())) {
+      onOpeningQuotes([]); // Expire any old indicative preview, but do not re-request.
+      return;
+    }
     inFlight = true;
     const token = scope.begin();
     // A newly allowed pre-open poll only observes the existing self-selected
@@ -46,7 +51,13 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
       try {
         const quotes=await fetchOpeningQuotes(codes,{signal:token.signal,openingCodes:codes});
         if(scope.isCurrent(token))onOpeningQuotes(quotes || []);
-      } catch { if(scope.isCurrent(token))onOpeningQuotes([]); }
+      } catch (error) {
+        if(scope.isCurrent(token)) {
+          const code=/^HTTP (401|403|407|412|429|451)$/.exec(String(error?.message||''))?.[1];
+          if(code)openingDeniedDay=getBeijingDate(clock());
+          onOpeningQuotes([],code||null);
+        }
+      }
       finally { if(scope.isCurrent(token))inFlight=false; }
       return;
     }
@@ -98,16 +109,20 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
     timer = null;
     interval = null;
   }
-  function applySchedule(allowed, visible = true, { immediate = false } = {}) {
+  function applySchedule(allowed, visible = true, { immediate = false, openingOnly = false } = {}) {
     const state = getState();
     const wasPaused = state.autoRefreshPausedBySchedule;
     state.autoRefreshPausedBySchedule = !!state.autoRefreshEnabled && !allowed;
-    if (!visible || !state.autoRefreshEnabled || !allowed) stopTimer();
+    if (!visible || !state.autoRefreshEnabled || (!allowed && !openingOnly)) stopTimer();
     else if (interval !== state.refreshInterval) {
       stopTimer();
       interval = state.refreshInterval;
       timer = timers.setInterval(() => refresh({ forced:false, scheduled:true }), interval);
-      if (wasPaused || immediate) refresh({ forced:true, scheduled:true });
+      if (wasPaused || immediate || openingOnly) refresh({ forced:true, scheduled:true });
+    } else if(wasPaused && allowed) {
+      // A temporary opening-observation timer already exists. Let the
+      // original normal quote flow resume immediately at 09:30.
+      refresh({forced:false,scheduled:true});
     }
     onStatus();
   }
