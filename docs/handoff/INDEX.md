@@ -1,5 +1,7 @@
 # 交接文档索引 (Handoff Index)
 
+- [2026-12-31 固定 106 项按需能力（隔离候选）](2026-12-31-a-stock-data-catalog-handoff.md)
+
 - [2026-12-31 恢复分时图 0 轴](2026-12-31-restore-intraday-zero-axis-handoff.md)
 
 - [2026-12-31 涨停看板日 K 末柱与集合竞价分隔线](2026-12-31-daily-auction-handoff.md)

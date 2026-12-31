@@ -1,5 +1,9 @@
 # STATUS.md - 项目状态
 
+## 2026-12-31 固定 A 股 106 项按需能力（隔离候选）
+
+独立保存 a-stock-data 固定快照、Apache-2.0、完整目录和按需研究入口，未接入正常播报、服务或生产。 [交接](docs/handoff/2026-12-31-a-stock-data-catalog-handoff.md)。
+
 ## 2026-12-31 恢复分时图 0 轴
 
 昨收/昨结横虚线恢复主题文字色，竞价竖分隔线及其他网格仍按原主题网格色；复测见[交接](docs/handoff/2026-12-31-restore-intraday-zero-axis-handoff.md)，完整门禁以实际 Actions 与部署验收为准。
