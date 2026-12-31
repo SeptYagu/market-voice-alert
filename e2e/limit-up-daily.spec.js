@@ -85,6 +85,12 @@ for (const order of ['报价先到', '报价后到', '过期报价']) {
     await expect(legend).toContainText(/2026-12-31.*开 18.63.*高 18.65.*低 18.21.*收 18.65.*340,503/);
     const intraday = page.locator('#lu-intraday-chart-host-sh600850');
     await expect.poll(() => hasAuctionDivider(intraday)).toBe(true);
+    // 看板列表刷新成功而补取报价失败，保留当日已确认的末柱。
+    await page.route('**/api/tencent/**', route => route.fulfill({ status: 503, body: '' }));
+    await page.evaluate(async () => {
+      const { limitUpCtrl } = await import('/src/js/app.js');
+      await limitUpCtrl.fetchListNow();
+    });
     // 重新加载仍返回截止昨日的历史序列，末柱既要保留也必须在视口内。
     await page.locator('#lu-chart-reload-sh600850').click();
     await expect(status).toContainText('81 根');

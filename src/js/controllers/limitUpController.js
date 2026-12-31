@@ -30,11 +30,22 @@ export function applyLimitUpFetchResult(luState, items) {
   const prev = luState || {};
   const now = new Date();
   const sortKey = prev.sortKey || 'amount';
+  // 列表刷新和行情补取不是同时返回的。按标的保留本交易日最后一笔有效报价。
+  const day = prev.selectedDate?.replaceAll('-', '');
+  const saved = new Map();
+  if (day) {
+    for (const item of prev.items || []) {
+      if (item.liveQuote?.quoteDate === day && !item.liveQuote.stale) saved.set(item.code, item.liveQuote);
+    }
+  }
+  const retainQuotes = list => saved.size
+    ? list.map(it => saved.has(it.code) ? { ...it, liveQuote: saved.get(it.code) } : it)
+    : list;
   if (Array.isArray(items) && items.length > 0) {
     const next = {
       ...prev,
       sortKey,
-      items,
+      items: retainQuotes(items),
       lastNonEmptyItems: items,
       lastNonEmptyAt: now,
       consecutiveEmptyFetches: 0
@@ -42,7 +53,7 @@ export function applyLimitUpFetchResult(luState, items) {
     return { ...next, groups: buildLimitUpGroupsForState(next) };
   }
   const cached = Array.isArray(prev.lastNonEmptyItems) ? prev.lastNonEmptyItems : [];
-  const displayItems = cached.length ? cached : [];
+  const displayItems = cached.length ? retainQuotes(cached) : [];
   const next = {
     ...prev,
     sortKey,
@@ -256,7 +267,7 @@ export function createLimitUpController(appContext) {
             const shared = getState().quotes;
             const day = date.replaceAll('-', '');
             currentLu.items = currentLu.items.map((it) => {
-              let q = quoteMap.get(it.code);
+              let q = pickLimitUpQuote(it.liveQuote, quoteMap.get(it.code));
               if (!q || q.stale || !(q.price > 0) || (q.quoteDate && q.quoteDate !== day)) return it;
               // 收盘后共享轮询已暂停。保留看板本次取得的带交易日期的完整报价，
               // 让先开图、后开图及 K 线后台重验都能使用同一份开高低收和量。
