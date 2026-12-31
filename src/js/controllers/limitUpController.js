@@ -14,7 +14,7 @@ import {
   getAdjacentTradingDates,
   resolveLatestTradingDate
 } from '../tradeCalendar.js';
-import { getBeijingClockParts, getBeijingDate } from '../time.js';
+import { getBeijingDate } from '../time.js';
 import { fetchQuotes } from '../api.js';
 import {
   createChartState
@@ -48,7 +48,6 @@ export function applyLimitUpFetchResult(luState, items) {
   const day = prev.selectedDate?.replaceAll('-', '');
   // 个别标的可能暂时缺席某轮列表。只在相同交易日保留缺席标的的报价。
   const saved = new Map(day && prev.retainedDay === day ? prev.absentQuotes : []);
-  const closed = getBeijingClockParts(now).hour >= 15 && prev.selectedDate === getBeijingDate(now);
   if (day) {
     for (const item of prev.items || []) {
       if (item.liveQuote?.quoteDate === day && !item.liveQuote.stale) saved.set(item.code, item.liveQuote);
@@ -57,7 +56,7 @@ export function applyLimitUpFetchResult(luState, items) {
   const retainQuotes = list => saved.size ? list.map(it => {
     const quote = saved.get(it.code);
     saved.delete(it.code);
-    if (!quote || (closed && items?.length && quote.updateTime < day + '150000')) return it;
+    if (!quote) return it;
     return withBoardQuote(it, quote);
   }) : list;
   if (Array.isArray(items) && items.length > 0) {
