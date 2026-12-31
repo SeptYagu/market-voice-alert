@@ -39,6 +39,47 @@ QUnit.module('Opening-time Tencent quote candidate, isolated pending real market
     virt[2]='600519';
     virt[20]='249';t.notOk(parseTencentOpeningAuctionObservation(code,virt),'unequal bid/ask is not virtual matching evidence');
   });
+  QUnit.test('one-lot and odd-lot turnover conserves integer shares times one price, within reported currency quantum only',t=>{
+    for(const value of [10,1990,1001.01]) {
+      t.strictEqual(parseTencentOpeningAuctionObservation(code,fields('20270104092502',10,10,1,value)),null,'reject incompatible amount '+value);
+    }
+    const exact=parseTencentOpeningAuctionObservation(code,fields('20270104092502',10,10,1,1000));
+    t.equal(exact.volume,1);
+    t.ok(parseTencentOpeningAuctionObservation(code,fields('20270104092502',10,10,1,999)),'one whole-yuan reporting quantum allowed');
+    t.ok(parseTencentOpeningAuctionObservation(code,fields('20270104092502',10,10,1,'1000.01')),'one cent reporting quantum allowed');
+    t.strictEqual(parseTencentOpeningAuctionObservation(code,fields('20270104092502',10,10,1,'1000.99')),null,'cent-reported gross amount is not rounded by one yuan');
+    t.strictEqual(parseTencentOpeningAuctionObservation(code,fields('20270104092502',0.01,0.01,1,'0.01')),null,'small-price share/lot mismatch rejected');
+    t.equal(parseTencentOpeningAuctionObservation(code,fields('20270104092502',10,10,0.01,10)).volume,0.01,'one-share odd lot kept without guessing');
+    t.strictEqual(parseTencentOpeningAuctionObservation(code,fields('20270104092502',10,10,0.001,1)),null,'fractional underlying shares rejected');
+    const huge=fields('20270104092502',100000,100000,1e12,10000000000000000000);
+    t.strictEqual(parseTencentOpeningAuctionObservation(code,huge),null,'unsafe cent product fails closed');
+  });
+  QUnit.test('contradictory final-window snapshots fail closed for both dates, even out of order or repeated later',t=>{
+    const viewed=createViewedTencentAuctionBook(),book=createOpeningAuctionQuoteBook();
+    previous(viewed);viewed.observe({code,source:'tencent-5day',items:[{time:Date.parse(day+'T09:30:00Z')/1000,volume:250}]},day);
+    const snapshot=(stamp,volume)=>quote(fields(stamp,10,10,volume,volume*1000));
+    t.true(book.observe(snapshot('20270104092502',250),time('09:25:03'),dates,true));
+    t.equal(book.lookupFor(day,dates,true,viewed,time('09:25:04'))(code).value,2.5);
+    t.false(book.observe(snapshot('20270104092504',250),time('09:25:05'),dates,true),'equal repeat not a conflict');
+    t.equal(book.lookupFor(day,dates,true,viewed,time('09:25:05'))(code).sourceTime,'09:25:02','earliest receipt retained');
+    t.true(book.observe(snapshot('20270104092501',300),time('09:25:06'),dates,true),'conflicting out-of-order observation is suppressed, not ignored');
+    t.strictEqual(book.lookupFor(day,dates,true,viewed,time('09:25:06'))(code),null);
+    t.true(book.blocksReference(code,day,dates,true));
+    t.false(book.observe(snapshot('20270104092509',200),time('09:25:10'),dates,true),'untrusted new quote cannot heal conflict');
+    t.false(book.observe(snapshot('20270104092511',250),time('09:25:12'),dates,true),'repeat of first cannot heal conflict');
+    t.true(book.observe(snapshot('20270105092503',400),new Date('2027-01-05T01:25:04Z'),dates,true));
+    t.strictEqual(book.lookupFor(dates[3],dates,true,viewed,new Date('2027-01-05T01:25:05Z'))(code),null,'conflicting preceding day is not a denominator');
+    t.true(book.blocksReference(code,dates[3],dates,true));
+    t.false(book.blocksReference(code,prior,dates,true),'unrelated historical day not blocked');
+    const sameTimestamp=createOpeningAuctionQuoteBook();
+    t.true(sameTimestamp.observe(snapshot('20270104092502',250),time('09:25:03'),dates,true));
+    t.true(sameTimestamp.observe(snapshot('20270104092502',300),time('09:25:04'),dates,true));
+    t.true(sameTimestamp.blocksReference(code,day,dates,true),'same timestamp contradiction also suppresses');
+    const priceConflict=createOpeningAuctionQuoteBook();
+    t.true(priceConflict.observe(snapshot('20270104092502',250),time('09:25:03'),dates,true));
+    t.true(priceConflict.observe(quote(fields('20270104092504',11,11,250,275000)),time('09:25:05'),dates,true),'same volume but two different opening prices are contradictory');
+    t.true(priceConflict.blocksReference(code,day,dates,true));
+  });
   QUnit.test('local quote capture: current virtual then final before 09:30, no yesterday/stale/future/late or duplicate overwrite',t=>{
     const viewed=createViewedTencentAuctionBook(),book=createOpeningAuctionQuoteBook();
     previous(viewed);

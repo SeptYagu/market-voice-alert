@@ -44,6 +44,28 @@ QUnit.module('Opening-call ratios from licensed files or existing Tencent cache'
     mixed.importFiles([privateDoc(prior,DAYS[0],100),privateDoc(current,prior,250,{unit:'share'})],now);
     t.strictEqual(mixed.lookupFor(current,DAYS,true)(code),null,'no mixed units');
   });
+  QUnit.test('verified previous-day zero blocks references even when today has no private file',t=>{
+    const book=createOpeningAuctionBook();
+    book.importFiles([privateDoc(prior,DAYS[0],0)],now);
+    t.strictEqual(book.previousDay(current),null,'no current private date record');
+    t.equal(book.referenceBlockReason(code,current,DAYS,true),'previous-zero');
+    t.true(book.blocksReference(code,current,DAYS,true));
+    t.strictEqual(book.referenceBlockReason(code,current,[DAYS[0],current],true),null,'do not block on a non-predecessor zero');
+    book.importFiles([{...privateDoc(current,DAYS[0],1),records:[]}],now);
+    t.equal(book.referenceBlockReason(code,current,DAYS,true),'previous-zero','verified preceding exchange day wins over inconsistent private predecessor');
+    t.strictEqual(book.lookupFor(current,DAYS,true)(code),null);
+    t.equal(openingRatioDisplay({blockedReason:'previous-zero'}).text,'—');
+    t.true(openingRatioDisplay({blockedReason:'previous-zero'}).title.includes('已确认'));
+    const numerator=createOpeningAuctionBook();
+    numerator.importFiles([privateDoc(current,prior,0)],now);
+    t.equal(numerator.referenceBlockReason(code,current,DAYS,true),'current-zero');
+    t.strictEqual(numerator.lookupFor(current,DAYS,true)(code),null,'missing denominator, not a guessed zero ratio');
+    numerator.importFiles([privateDoc(prior,DAYS[0],100)],now);
+    t.equal(numerator.lookupFor(current,DAYS,true)(code).value,0,'valid actual positive denominator makes zero numerator a real 0');
+    const earlyReference={...privateDoc(current,prior,20),kind:'opening-minute-reference-v1'};
+    earlyReference.records[0].open={...earlyReference.records[0].open,status:'reference',series:'fixture',slot:'09:30-first',capturedAt:current+'T09:26:00+08:00'};
+    t.throws(()=>createOpeningAuctionBook().importFiles([earlyReference],now),/不完整/,'private minute reference cannot be accepted before its 09:30 time');
+  });
   QUnit.test('Tencent-eligible first point only and uncertain reference marked',t=>{
     const book=createViewedTencentAuctionBook();
     t.false(book.observe(points(prior,50,'eastmoney-trends2'),prior),'restricted provider ignored');
@@ -122,6 +144,21 @@ QUnit.module('Opening-call ratios from licensed files or existing Tencent cache'
     t.equal(book.lookupFor(current,DAYS,true)(code).value,2.5);
     t.false(await reader.poll(current));t.equal(opened.length,4);
     await reader.clear();t.strictEqual(book.lookupFor(current,DAYS,true)(code),null);
+  });
+  QUnit.test('selected directory reads a verified predecessor even when today is absent, without waiting for throttle',async t=>{
+    const book=createOpeningAuctionBook(),opened=[];
+    const handle={queryPermission:async()=>'granted',
+      getFileHandle:async name=>{opened.push(name);if(name!==prior+'.json')throw Object.assign(new Error('missing'),{name:'NotFoundError'});
+        const content=JSON.stringify(privateDoc(prior,DAYS[0],0));
+        return {getFile:async()=>({size:content.length,lastModified:1,text:async()=>content})};}};
+    const reader=createAuctionDirectory(book,{clock:()=>now,loadHandle:async()=>handle});
+    t.false(await reader.poll(current),'no current file and no known prior: do not invent predecessor');
+    t.deepEqual(opened,[current+'.json',current+'.reference.json']);
+    t.true(await reader.poll(current,{previousTradingDay:prior}),'verified predecessor now available; bypass stale throttle');
+    t.deepEqual(opened,[current+'.json',current+'.reference.json',current+'.json',current+'.reference.json',prior+'.json',prior+'.reference.json']);
+    t.strictEqual(book.previousDay(current),null);
+    t.equal(book.referenceBlockReason(code,current,DAYS,true),'previous-zero');
+    t.false(await reader.poll(current,{previousTradingDay:prior}),'unchanged verified pair throttled');
   });
   QUnit.test('cache-only real service and HTTP path do not write/touch existing snapshots or read other sources',async t=>{
     const c='sh600171', other='sh600172', sourceDate='2024-12-31', dateKey='20241231';

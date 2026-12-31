@@ -416,8 +416,17 @@ function auctionLookup(day = auctionDay()) {
   const viewedLookup = viewedAuctionBook.lookupFor(day,state.tradingDates,verified);
   const preopenLookup=openingQuoteBook.lookupFor(day,state.tradingDates,verified,viewedAuctionBook,now);
   const allowMinute = day!==getBeijingDate(now)||parts.hour*60+parts.minute>=9*60+30;
-  return code => privateLookup(code) || (privateAuctionBook.blocksReference(code,day) ? null :
-    preopenLookup(code) || (allowMinute?viewedLookup(code):null));
+  return code => {
+    const privateRatio=privateLookup(code);
+    if(privateRatio&&!privateRatio.reference)return privateRatio;
+    const blockedReason=privateAuctionBook.referenceBlockReason(code,day,state.tradingDates,verified);
+    if(blockedReason)return {blockedReason};
+    if(openingQuoteBook.blocksReference(code,day,state.tradingDates,verified))return {blockedReason:'conflicting-opening-snapshot'};
+    // A licensed minute-reference file is still only a reference. It cannot
+    // override a contradiction, stand in for a timely opening snapshot, or
+    // be displayed as today's auction during the pre-open interval.
+    return preopenLookup(code) || (allowMinute?(privateRatio||viewedLookup(code)):null);
+  };
 }
 function refreshAuctionDisplays() {
   updateWatchAuctionRatios(auctionLookup());
@@ -428,7 +437,9 @@ function onDisplayedIntraday(data,day) {
 function refreshAuctionData(force = false) {
   const current=auctionDay(), day=current;
   if(monitorAuctionDay!==current) {monitorAuctionDay=current;updateWatchAuctionRatios(auctionLookup(current));}
-  void auctionDirectory.poll(day,{force}).then(changed=>{if(changed&&appRouter)refreshAuctionDisplays();});
+  const priorIndex=hasVerifiedTradeCalendar()&&Array.isArray(state.tradingDates)?state.tradingDates.indexOf(day):-1;
+  const previousTradingDay=priorIndex>0?state.tradingDates[priorIndex-1]:null;
+  void auctionDirectory.poll(day,{force,previousTradingDay}).then(changed=>{if(changed&&appRouter)refreshAuctionDisplays();});
   if (supportsCachedOpeningReference()) {
     const lookup=auctionLookup(day);
     void cachedAuctionLoader.check(state.watchList.filter(code=>!lookup(code)),day,state.tradingDates,hasVerifiedTradeCalendar());

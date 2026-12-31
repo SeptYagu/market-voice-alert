@@ -35,7 +35,7 @@ export function createAuctionDirectory(book, {
   let handle = null;
   let restored = false;
   let pending = null;
-  let lastDay = null, lastAt = 0;
+  let lastDay = null, lastPrior = null, lastAt = 0;
   const fingerprints = new Map();
   async function restore() {
     if (restored) return;
@@ -53,7 +53,7 @@ export function createAuctionDirectory(book, {
     }
     handle = selected;
     fingerprints.clear();
-    lastDay = null; lastAt = 0;
+    lastDay = null; lastPrior = null; lastAt = 0;
     try { await saveHandle(handle); } catch { /* session still works; persistence unavailable */ }
     onStatus('已连接私人竞价档案目录');
   }
@@ -71,13 +71,14 @@ export function createAuctionDirectory(book, {
       docs.push(data); observed.set(name, mark);
     }
   }
-  async function poll(day, { force = false } = {}) {
+  async function poll(day, { force = false, previousTradingDay = null } = {}) {
     await restore();
     if (!handle || !day) return false;
     if (pending) return pending;
     const now = clock();
-    if (!force && lastDay === day && now.getTime()-lastAt < 60000) return false;
-    lastDay = day; lastAt = now.getTime();
+    const verifiedPrior=typeof previousTradingDay==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(previousTradingDay)&&previousTradingDay<day?previousTradingDay:null;
+    if (!force && lastDay === day && lastPrior===verifiedPrior && now.getTime()-lastAt < 60000) return false;
+    lastDay = day; lastPrior=verifiedPrior; lastAt = now.getTime();
     pending = (async () => {
       if (await handle.queryPermission({mode:'read'}) !== 'granted') {
         onStatus('竞价目录需要重新授权读取');
@@ -85,8 +86,10 @@ export function createAuctionDirectory(book, {
       }
       const docs = [], observed = new Map();
       await readDay(day,docs,observed);
-      // The predecessor is explicit in the licensed record, never a weekday guess.
-      const prior = docs.find(d => d.tradeDate === day)?.previousTradingDate || book.previousDay(day);
+      // A verified exchange-calendar predecessor is known before today's
+      // archive arrives; read exactly that one licensed file. Otherwise use
+      // the explicit recorded predecessor, never a weekday guess.
+      const prior = verifiedPrior || docs.find(d => d.tradeDate === day)?.previousTradingDate || book.previousDay(day);
       if (prior && typeof prior === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(prior) && prior < day) {
         await readDay(prior,docs,observed);
       }
@@ -106,7 +109,7 @@ export function createAuctionDirectory(book, {
     handle = null;
     restored = true;
     fingerprints.clear();
-    lastDay = null; lastAt = 0;
+    lastDay = null; lastPrior = null; lastAt = 0;
     book.clear();
     try { await saveHandle(null); } catch { /* this session remains cleared */ }
     onStatus('已清除本页竞价资料连接');

@@ -42,7 +42,7 @@ function validateRecord(open, reference, day, now) {
         !Number.isSafeInteger(Math.round(open.volume * 100)) || Math.abs(open.volume * 100 - Math.round(open.volume * 100)) > 1e-6) ||
       typeof open.capturedAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(open.capturedAt) ||
       !Number.isFinite(Date.parse(open.capturedAt)) || Date.parse(open.capturedAt) > now.getTime() ||
-      Date.parse(open.capturedAt) < Date.parse(day + 'T09:26:00+08:00')) {
+      Date.parse(open.capturedAt) < Date.parse(day + (reference?'T09:30:00+08:00':'T09:26:00+08:00'))) {
     throw new Error('竞价资料来源、日期、私人分析许可或成交量不完整');
   }
   if (reference) {
@@ -125,10 +125,20 @@ export function createOpeningAuctionBook() {
       return Number.isFinite(value) ? { value, reference:true, day, previousDay:current.prev } : null;
     };
   }
-  return { importFiles, lookupFor, blocksReference:(code,day) => {
-      const d=days.get(day),prev=d&&days.get(d.prev);
-      return d?.actual.get(code)?.status==='no-execution' || prev?.actual.get(code)?.status==='no-execution';
-    }, previousDay: day => days.get(day)?.prev || null,
+  function referenceBlockReason(code,day,dates=[],verified=false) {
+    const current=days.get(day);
+    // A confirmed zero on the preceding exchange day must win even when
+    // there is no private file for today. With a verified calendar, never
+    // choose the preceding date from a conflicting private file or a weekday.
+    const index=verified&&Array.isArray(dates)?dates.indexOf(day):-1;
+    const previousDay=index>=0?(index>0?dates[index-1]:null):current?.prev;
+    if(days.get(previousDay)?.actual.get(code)?.status==='no-execution')return 'previous-zero';
+    if(current?.actual.get(code)?.status==='no-execution')return 'current-zero';
+    return null;
+  }
+  return { importFiles, lookupFor, referenceBlockReason,
+    blocksReference:(code,day,dates,verified)=>!!referenceBlockReason(code,day,dates,verified),
+    previousDay: day => days.get(day)?.prev || null,
     clear: () => days.clear() };
 }
 
@@ -194,6 +204,9 @@ export function createViewedTencentAuctionBook() {
 }
 
 export function openingRatioDisplay(ratio) {
+  if(ratio?.blockedReason==='previous-zero')return {text:'—',title:'上一交易日已确认开盘竞价无成交（0），量比无定义；不使用参考覆盖'};
+  if(ratio?.blockedReason==='current-zero')return {text:'—',title:'当日已确认开盘竞价无成交（0），缺少同口径有效的昨日成交量'};
+  if(ratio?.blockedReason==='conflicting-opening-snapshot')return {text:'—',title:'当日或上一交易日开盘成交快照互相矛盾；不从分钟参考补猜'};
   if (!ratio || !Number.isFinite(ratio.value)) return {text:'—',title:'缺少两相邻交易日同口径开盘竞价量或昨日为零'};
   if(ratio.phase==='indicative'||ratio.phase==='preopen-snapshot') {
     const virtual=ratio.phase==='indicative';

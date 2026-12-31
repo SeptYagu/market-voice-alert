@@ -127,3 +127,81 @@ test('main watchlist prewarms yesterday, shows explicitly virtual preview then c
   await expect(price).toHaveText('11.30');
   await expect(ratio).toHaveText('≈2.50');
 });
+
+test('confirmed zero previous trading day blocks all opening ratios even before a current private file exists',async({page})=>{
+  await stubWebSpeech(page);await stubNotification(page);await setupApiMocks(page);
+  await page.clock.install({time:new Date('2027-01-04T01:25:04Z')});
+  await page.addInitScript(()=>localStorage.setItem('stock_watch_list',JSON.stringify(['sh600519'])));
+  const dates=['2026-12-30','2026-12-31','2027-01-04','2027-01-05'];
+  await page.route('**/api/cache/calendar/trade-dates**',r=>r.fulfill({json:{ok:true,data:{dates,cachedOpeningReference:true}}}));
+  await page.route('**/api/cache/intraday**',r=>{
+    const q=new URL(r.request().url()).searchParams;
+    if(q.get('cachedOpeningReference')!=='1')return r.fallback();
+    const available=q.get('auctionDate')===dates[1];
+    return r.fulfill({json:{ok:true,source:'cache',data:{code:q.get('auctionCode'),source:available?'tencent-5day':'none',
+      items:available?[{time:Date.parse(dates[1]+'T09:30:00Z')/1000,volume:100}]:[]}}});
+  });
+  await page.route('**/api/tencent**',r=>{
+    const f=Array(90).fill('');
+    [f[1],f[2],f[3],f[4],f[5],f[6],f[30],f[35],f[36]]=['Fixture','600519','10','10','10','250','20270104092502','10/250/250000','250'];
+    return r.fulfill({body:'v_sh600519="'+f.join('~')+'";'});
+  });
+  await page.goto('/');
+  const cell=page.locator('tr[data-code="sh600519"] [data-field="volume"]');
+  await expect(cell).toHaveText('≈2.50');
+  const zero={schemaVersion:1,kind:'final-auction-archive-v1',privateUseOnly:true,tradeDate:dates[1],previousTradingDate:dates[0],
+    records:[{code:'sh600519',open:{status:'no-execution',time:null,volume:0,unit:'lot',providerId:'licensed-test',authorizationRef:'fixture',
+      precision:'as-reported',capturedAt:dates[1]+'T07:00:00Z',privateAnalysisPermitted:true}}]};
+  const fixture=doc=>({name:doc.tradeDate+'.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(doc))});
+  await page.locator('#auction-import-files').setInputFiles([fixture(zero)]);
+  await expect(cell).toHaveText('—');
+  await expect(cell).toHaveAttribute('title',/上一交易日已确认.*0.*无定义/);
+  await page.locator('#auction-import-files').setInputFiles([fixture({...zero,tradeDate:dates[2],previousTradingDate:dates[1],records:[]})]);
+  await expect(cell).toHaveText('—');
+  await expect(cell).toHaveAttribute('title',/上一交易日已确认.*0.*无定义/);
+});
+
+test('conflicting self-consistent pre-open totals suppress the ratio; the minute proxy cannot hide them, licensed actual pair can recover',async({page})=>{
+  await stubWebSpeech(page);await stubNotification(page);await setupApiMocks(page);
+  await page.clock.install({time:new Date('2027-01-04T01:25:04Z')});
+  await page.addInitScript(()=>localStorage.setItem('stock_watch_list',JSON.stringify(['sh600519'])));
+  const dates=['2026-12-30','2026-12-31','2027-01-04','2027-01-05'];
+  await page.route('**/api/cache/calendar/trade-dates**',r=>r.fulfill({json:{ok:true,data:{dates,cachedOpeningReference:true}}}));
+  await page.route('**/api/cache/intraday**',r=>{
+    const q=new URL(r.request().url()).searchParams;
+    if(q.get('cachedOpeningReference')!=='1')return r.fallback();
+    const loaded=q.get('auctionDate')===dates[1]?100:200;
+    return r.fulfill({json:{ok:true,source:'cache',data:{code:q.get('auctionCode'),source:'tencent-5day',
+      items:[{time:Date.parse(q.get('auctionDate')+'T09:30:00Z')/1000,volume:loaded}]}}});
+  });
+  let volume=250,stamp='20270104092502';
+  await page.route('**/api/tencent**',r=>{
+    const f=Array(90).fill('');
+    [f[1],f[2],f[3],f[4],f[5],f[6],f[30],f[35],f[36]]=['Fixture','600519','10','10','10',String(volume),stamp,'10/'+volume+'/'+volume*1000,String(volume)];
+    return r.fulfill({body:'v_sh600519="'+f.join('~')+'";'});
+  });
+  await page.goto('/');
+  const cell=page.locator('tr[data-code="sh600519"] [data-field="volume"]');
+  await expect(cell).toHaveText('≈2.50');
+  volume=300;stamp='20270104092512';await page.clock.fastForward(12*1000);
+  await expect(cell).toHaveText('—');await expect(cell).toHaveAttribute('title',/快照互相矛盾/);
+  volume=200;stamp='20270104092522';await page.clock.fastForward(12*1000);
+  await expect(cell).toHaveText('—');await expect(cell).toHaveAttribute('title',/不从分钟参考补猜/);
+  stamp='20270104093005';await page.clock.fastForward(5*60*1000);
+  await expect(cell).toHaveText('—');await expect(cell).toHaveAttribute('title',/快照互相矛盾/);
+  const refs=[dates[1],dates[2]].map((day,i)=>({name:day+'.reference.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
+    schemaVersion:1,kind:'opening-minute-reference-v1',privateUseOnly:true,tradeDate:day,previousTradingDate:dates[i],
+    records:[{code:'sh600519',open:{status:'reference',volume:i===0?100:200,unit:'lot',providerId:'licensed-reference',authorizationRef:'fixture',
+      precision:'as-reported',series:'test-minute-series',slot:'09:30-first',capturedAt:day+'T01:30:00Z',privateAnalysisPermitted:true}}]
+  }))}));
+  await page.locator('#auction-import-files').setInputFiles(refs);
+  await expect(cell).toHaveText('—');await expect(cell).toHaveAttribute('title',/快照互相矛盾/);
+  const files=[dates[1],dates[2]].map((day,i)=>({name:day+'.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
+    schemaVersion:1,kind:'final-auction-archive-v1',privateUseOnly:true,tradeDate:day,previousTradingDate:dates[i],
+    records:[{code:'sh600519',open:{status:'reported',time:'09:25:00',volume:i===0?100:275,unit:'lot',
+      providerId:'licensed-test',authorizationRef:'fixture',precision:'as-reported',capturedAt:day+'T01:26:00Z',privateAnalysisPermitted:true}}]
+  }))}));
+  await page.locator('#auction-import-files').setInputFiles(files);
+  await expect(cell).toHaveText('2.75');
+  await expect(cell).toHaveAttribute('title',/已确认开盘竞价量比/);
+});
