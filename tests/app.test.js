@@ -175,6 +175,12 @@ QUnit.module('app.buildExportText', () => {
       '600519\n000001\n830799'
     );
   });
+  QUnit.test('restores same-number exchanges and prefixed instruments without changing ordinary short codes', t => {
+    const codes = ['sh000001', 'sz000001', 'sh600000', 'bj830799', 'hk00700', 'usAAPL', 'GL_CL0', 'nf2105', 'au2612'];
+    const txt = buildExportText(codes);
+    t.deepEqual(txt.split('\n').slice(0, 4), ['sh000001', '000001', '600000', '830799']);
+    t.deepEqual(parseBatchInput(txt), codes);
+  });
   QUnit.test('drops empty entries', (t) => {
     t.equal(buildExportText(['sh600519', '', null, 'sz000001']), '600519\n000001');
   });
@@ -187,15 +193,21 @@ QUnit.module('app.buildExportCsv', () => {
   QUnit.test('builds standard CSV with BOM, headers, and quote metadata', (t) => {
     const quotes = new Map([
       ['sh600519', { code: 'sh600519', name: '贵州茅台', price: 1800, changePercent: 2.5, open: 1780, volume: 10000, amount: 18000000, type: 'stock' }],
-      ['t2412', { code: 't2412', name: '十年国债2412', price: 104.355, changePercent: 0.12, open: 104.2, volume: 5000, amount: 500000, type: 'future', priceTick: 0.005 }]
+      ['t2412', { code: 't2412', name: '十年国债2412', price: 104.355, changePercent: 0.12, open: 104.2, volume: 5000, openInterest: 3210, amount: 500000, type: 'future', priceTick: 0.005 }]
     ]);
     const csv = buildExportCsv(['sh600519', 't2412'], quotes);
     t.ok(csv.startsWith('\uFEFF'), 'starts with UTF-8 BOM');
     t.ok(csv.includes('代码,名称,现价,涨跌幅(%),开盘价,成交量,成交额/持仓量,类型'), 'contains header');
     t.ok(csv.includes('600519,"贵州茅台",1800.00,2.50,1780.00,10000,18000000,股票'), 'contains formatted stock row');
-    t.ok(csv.includes('T2412,"十年国债2412",104.355,0.12,104.200,5000,500000,期货'), 'contains 3-decimal future row');
+    t.ok(csv.includes('T2412,"十年国债2412",104.355,0.12,104.200,5000,3210,期货'), 'contains 3-decimal future row');
   });
 
+  QUnit.test('future open interest distinguishes missing, reported zero and nonzero; never substitutes turnover', t => {
+    for (const [openInterest, expected] of [[undefined, ''], [null, ''], ['', ''], [0, '0'], [80, '80']]) {
+      const q = { type: 'futures_global', openInterest, amount: 123, volume: 9 };
+      t.equal(buildExportCsv(['GL_CL0'], new Map([['GL_CL0', q]])).split('\r\n')[1].split(',')[6], expected);
+    }
+  });
   QUnit.test('handles empty codes gracefully', (t) => {
     const csv = buildExportCsv([], new Map());
     t.ok(csv.startsWith('\uFEFF代码,名称'), 'outputs header even when empty');

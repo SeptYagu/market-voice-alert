@@ -1,5 +1,8 @@
 import {
   createChart,
+  CandlestickSeries,
+  HistogramSeries,
+  LineSeries,
   ColorType,
   CrosshairMode,
   LineStyle
@@ -23,7 +26,7 @@ export const INTRADAY_AVG_COLOR = '#F39C12';
 export const INTRADAY_PERCENT_TICKS = [3, 7, 10, 13, 17, 20, 23, 27, 30];
 
 // 分时图右轴刻度格式化：只在档位上显示标签，其余原生刻度标签置空。
-// 轻量图表库（lightweight-charts v4）不支持自定义价格刻度位置，网格线
+// 轻量图表库不支持自定义价格刻度位置，网格线
 // 改由 percent series 上的自定义 price lines 绘制（见 createIntradayChart），
 // 原生刻度标签靠这里遮蔽。注意：十字线右轴百分比读数也会走这里（置空），
 // 悬停百分比读数由浮层图例的「幅」提供。
@@ -173,7 +176,6 @@ function _candleSeriesOptions() {
 
 function _volumeSeriesOptions() {
   return {
-    priceScaleId: 'vol',
     priceFormat: { type: 'volume' },
     color: CANDLE_UP_COLOR,
     priceLineVisible: false,
@@ -229,12 +231,30 @@ export function createKlineChart(container, opts = {}) {
   const height = opts.height || 360;
   let currentTheme = opts.theme || 'warm';
   let currentPeriod = opts.period || '1d';
-  const chart = createChart(container, buildChartOptions({ width, height, theme: currentTheme, period: currentPeriod }));
+  function klineOptions() {
+    const options = buildChartOptions({
+      width: container.clientWidth || width,
+      height,
+      theme: currentTheme,
+      period: currentPeriod
+    });
+    options.layout.panes = {
+      separatorColor: window.getComputedStyle(container).getPropertyValue('--input-border').trim()
+        || getChartThemeColors(currentTheme).crosshair,
+      enableResize: false
+    };
+    return options;
+  }
 
-  const candleSeries = chart.addCandlestickSeries(_candleSeriesOptions());
-  const volumeSeries = chart.addHistogramSeries(_volumeSeriesOptions());
-  chart.priceScale('vol').applyOptions({
-    scaleMargins: { top: 0.78, bottom: 0 }
+  const chart = createChart(container, klineOptions());
+  const candleSeries = chart.addSeries(CandlestickSeries, _candleSeriesOptions());
+  // 共用时间轴，各窗格独立定标，缩放价格轴时也不会压到量柱。
+  const volumeSeries = chart.addSeries(HistogramSeries, _volumeSeriesOptions(), 1);
+  const [pricePane, volumePane] = chart.panes();
+  pricePane.setStretchFactor(3);
+  volumePane.setStretchFactor(1);
+  volumeSeries.priceScale().applyOptions({
+    scaleMargins: { top: 0.1, bottom: 0 }
   });
 
   const maSeriesMap = new Map();
@@ -369,7 +389,7 @@ export function createKlineChart(container, opts = {}) {
   function setMA(period, data, color) {
     let series = maSeriesMap.get(period);
     if (!series) {
-      series = chart.addLineSeries({
+      series = chart.addSeries(LineSeries, {
         color: color || '#888',
         lineWidth: 1,
         lineStyle: LineStyle.Solid,
@@ -402,12 +422,7 @@ export function createKlineChart(container, opts = {}) {
 
   function applyTheme(nextTheme) {
     currentTheme = nextTheme || currentTheme;
-    chart.applyOptions(buildChartOptions({
-      width: container.clientWidth || width,
-      height,
-      theme: currentTheme,
-      period: currentPeriod
-    }));
+    chart.applyOptions(klineOptions());
   }
 
   function setPeriod(period) {
@@ -564,7 +579,7 @@ export function createIntradayChart(container, opts = {}) {
   // 横向网格改用 INTRADAY_PERCENT_TICKS 自定义档位（自定义 price lines），
   // 必须关掉原生水平网格，否则 4/8/12% 的原生网格会和自定义网格并存。
   chart.applyOptions({ grid: { horzLines: { visible: false } } });
-  const priceSeries = chart.addLineSeries({
+  const priceSeries = chart.addSeries(LineSeries, {
     priceScaleId: 'left',
     color: INTRADAY_PRICE_COLOR,
     lineWidth: 2,
@@ -579,7 +594,7 @@ export function createIntradayChart(container, opts = {}) {
       }
     }
   });
-  const averageSeries = chart.addLineSeries({
+  const averageSeries = chart.addSeries(LineSeries, {
     priceScaleId: 'left',
     color: INTRADAY_AVG_COLOR,
     lineWidth: 1,
@@ -587,7 +602,7 @@ export function createIntradayChart(container, opts = {}) {
     lastValueVisible: false,
     crosshairMarkerVisible: false
   });
-  const percentSeries = chart.addLineSeries({
+  const percentSeries = chart.addSeries(LineSeries, {
     priceScaleId: 'right',
     color: 'rgba(0,0,0,0)',
     lineWidth: 1,
@@ -598,7 +613,7 @@ export function createIntradayChart(container, opts = {}) {
     autoscaleInfoProvider: () => symmetricPercentRange ? { priceRange: symmetricPercentRange } : null,
     priceFormat: { type: 'custom', formatter: formatIntradayPercentTick }
   });
-  const volumeSeries = chart.addHistogramSeries({
+  const volumeSeries = chart.addSeries(HistogramSeries, {
     priceScaleId: 'vol',
     priceFormat: { type: 'volume' },
     color: colors.up,
@@ -622,7 +637,7 @@ export function createIntradayChart(container, opts = {}) {
   // 分时图百分比网格线（画在 percent series 上，横贯绘图区并带右轴标签）。
   let percentTickLines = [];
 
-  // lightweight-charts v4 无法自定义价格刻度位置，用「隐藏系列 + 自定义
+  // lightweight-charts 无法自定义价格刻度位置，用「隐藏系列 + 自定义
   // price lines」替代原生水平网格：线用网格色、标签画成原生刻度的样子。
   function rebuildPercentTickLines() {
     for (const line of percentTickLines) {
