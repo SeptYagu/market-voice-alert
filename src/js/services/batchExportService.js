@@ -115,8 +115,8 @@ export function buildExportCsv(codes, quotesMap) {
     const pct = q && Number.isFinite(Number(q.changePercent)) ? Number(q.changePercent).toFixed(2) : '';
     const open = q && Number.isFinite(Number(q.open)) ? Number(q.open).toFixed(decimals) : '';
     const vol = q && Number.isFinite(Number(q.volume)) ? Math.round(Number(q.volume)) : '';
-    const value = q && (isFuture ? q.openInterest : q.amount);
-    const amount = q && (!isFuture || (value != null && value !== '')) && Number.isFinite(Number(value)) ? Number(value) : '';
+    const value = isFuture ? (q?.openInterest ?? undefined) : q?.amount;
+    const amount = q && (!isFuture || value !== '') && Number.isFinite(Number(value)) ? Number(value) : '';
     const type = isFuture ? '期货' : '股票';
     rows.push([displayCode, name, price, pct, open, vol, amount, type].join(','));
   }

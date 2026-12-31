@@ -47,6 +47,7 @@ test('CSV downloads actual futures OI; all-existing mixed-case list reports no a
     return !state.loading && !monitorCtrl.inspect().inFlight;
   })).toBe(true);
   await page.evaluate(async () => {
+    const { state } = (await import('/src/js/app.js'))._internal();
     const { parseSinaFuture } = await import('/src/js/parser.js');
     const q = parseSinaFuture('var hq_str_nf_AU2612="测试,090000,400,410,399,405,406,407,406,0,405,0,0,3210,654";')[0];
     state.quotes.set(q.code, q);
