@@ -2,6 +2,7 @@ import { createRequestScope } from '../services/requestScope.js';
 // 10 日强势股控制器（状态管理、扫描、图表与行情合并）
 import {
   renderMomentumSectionView,
+  updateMomentumChartRow,
   updateMomentumQuoteCells as updateMomentumQuoteCellsView
 } from '../views/momentumView.js';
 import {
@@ -39,6 +40,12 @@ export function createMomentumController(appContext) {
     return getState().momentum;
   }
 
+  const chartActions = {
+    onPeriodChange: handleMomentumKlinePeriodChange,
+    onForceReload: handleMomentumForceReloadChart,
+    onCloseChart: closeMomentumChart
+  };
+
   function renderMomentumSection() {
     const wrap = document.getElementById('momentum-section');
     if (!wrap) return;
@@ -67,9 +74,7 @@ export function createMomentumController(appContext) {
         onToggleSubscribe: onToggleSubscribe,
         onPinToggle: handleMomentumPinToggle,
         onRowClick: handleMomentumRowClick,
-        onPeriodChange: handleMomentumKlinePeriodChange,
-        onForceReload: handleMomentumForceReloadChart,
-        onCloseChart: closeMomentumChart,
+        ...chartActions,
         onAfterMountCharts: () => {
           for (const code of mState.expandedCodes || []) {
             mountMomentumChart(code);
@@ -293,7 +298,8 @@ export function createMomentumController(appContext) {
     if (!code || mState.expandedCodes.has(code)) return;
     mState.expandedCodes.add(code);
     mState.chartInstances.set(code, createChartState(DEFAULT_PERIOD));
-    renderMomentumSection();
+    updateMomentumChartRow(code, { momentumState: mState, ...chartActions });
+    mountMomentumChart(code);
     momentumChartMgr.loadKline(code);
   }
 
@@ -302,12 +308,8 @@ export function createMomentumController(appContext) {
     if (!code || !mState.expandedCodes.has(code)) return;
     mState.expandedCodes.delete(code);
     momentumChartMgr.destroyCharts(code);
-    const inst = mState.chartInstances.get(code);
-    if (inst && inst.abort) {
-      try { inst.abort.abort(); } catch { /* ignore */ }
-    }
     mState.chartInstances.delete(code);
-    renderMomentumSection();
+    updateMomentumChartRow(code, { momentumState: mState, ...chartActions });
   }
 
   function closeAllMomentumCharts() {

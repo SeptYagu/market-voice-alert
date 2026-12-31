@@ -86,13 +86,17 @@ export function setWatchList(list) {
   return setJSON(STORAGE_KEYS.WATCH_LIST, arr);
 }
 
-export function addToWatchList(code) {
-  if (!code || typeof code !== 'string') return getWatchList();
-  const trimmed = code.trim();
-  if (!trimmed) return getWatchList();
+export function addToWatchList(codeOrArray) {
   const list = getWatchList();
-  if (list.includes(trimmed)) return list;
-  list.push(trimmed);
+  const existing = new Set(list);
+  const originalLength = list.length;
+  for (const code of Array.isArray(codeOrArray) ? codeOrArray : [codeOrArray]) {
+    const trimmed = typeof code === 'string' ? code.trim() : '';
+    if (!trimmed || existing.has(trimmed)) continue;
+    existing.add(trimmed);
+    list.push(trimmed);
+  }
+  if (list.length === originalLength) return list;
   const ok = setWatchList(list);
   if (!ok) {
     throw new Error('存储空间不足或写入失败');

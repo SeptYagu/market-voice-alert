@@ -1,4 +1,4 @@
-import { el, icon, rememberFocus, chartTrigger, checkTarget } from './ui.js';
+import { el, icon, rememberFocus, chartTrigger, checkTarget, setInlineChart, setChartExpanded } from './ui.js';
 // 监控列表表格视图组件与语义化单元格 Patch
 import {
   formatNumber,
@@ -15,7 +15,7 @@ const STALE_QUOTE_TITLE = '该行情本轮未刷新成功，显示的是上一�
 
 export function buildWatchHeaderCheckbox(watchList = [], selectedSet = new Set(), onSelectAll, onSelectNone) {
   const total = (watchList || []).length;
-  const checkedCount = [...(selectedSet || [])].filter((code) => watchList.includes(code)).length;
+  const checkedCount = watchList.filter(code => selectedSet.has(code)).length;
   const input = el('input', {
     type: 'checkbox',
     id: 'watch-select-all',
@@ -40,9 +40,16 @@ export function updateWatchHeaderCheckbox(watchList = [], selectedSet = new Set(
   const input = document.getElementById('watch-select-all');
   if (!input) return;
   const total = (watchList || []).length;
-  const checkedCount = [...(selectedSet || [])].filter((code) => watchList.includes(code)).length;
+  const checkedCount = watchList.filter(code => selectedSet.has(code)).length;
   input.checked = total > 0 && checkedCount === total;
   input.indeterminate = checkedCount > 0 && checkedCount < total;
+}
+
+export function updateWatchSelection(watchList, selectedSet) {
+  for (const input of document.querySelectorAll('#watch-tbody input[data-code]')) {
+    input.checked = selectedSet.has(input.dataset.code);
+  }
+  updateWatchHeaderCheckbox(watchList, selectedSet);
 }
 
 export function renderRow(code, isActive, options = {}) {
@@ -245,37 +252,15 @@ export function renderInlineChartRow(code, options = {}) {
   return tr;
 }
 
-export function renderTableView(wrap, options = {}) {
-  if (!wrap) return;
-  const {
-    watchList = [],
-    quotesMap,
-    selectedSet = new Set(),
-    subscribedSet = new Set(),
-    expandedCodes = new Set(),
-    chartInstances,
-    beforeRerenderClean,
-    callbacks = {}
-  } = options;
+export function updateWatchChartRow(code, options) {
+  const row = document.querySelector(`#watch-tbody tr[data-code="${code}"]`);
+  if (!row) return;
+  setInlineChart(row, options.expandedCodes.has(code) ? renderInlineChartRow(code, options) : null);
+}
 
-  const restore = rememberFocus(wrap);
-  if (typeof beforeRerenderClean === 'function') {
-    beforeRerenderClean();
-  }
-
-  wrap.innerHTML = '';
-  if (!watchList.length) {
-    wrap.appendChild(el('div', { class: 'empty' },
-      icon('watch'), el('strong', {}, '自选列表空空如也'),
-      el('p', {}, '搜索代码、名称或拼音即可添加。多个代码用逗号或空格分隔。'),
-      el('button', { on: { click: () => document.getElementById('code-input')?.focus() } }, icon('plus'), '添加第一个标的')
-    ));
-    return;
-  }
-
-  const table = el('table', { class: 'watch-table', 'aria-label': '自选行情' });
-  const hasFuturesInList = (watchList || []).some(isFutureCode);
-  const thead = el(
+function buildWatchHead({ watchList, selectedSet, callbacks = {} }) {
+  const hasFuturesInList = watchList.some(isFutureCode);
+  return el(
     'thead',
     {},
     el(
@@ -295,78 +280,112 @@ export function renderTableView(wrap, options = {}) {
       el('th', { class: 'col-op', 'data-field': 'op' }, '操作')
     )
   );
-  table.appendChild(thead);
+}
 
-  const tbody = el('tbody', { id: 'watch-tbody' });
-  for (const code of watchList) {
-    const isActive = expandedCodes && expandedCodes.has(code);
-    tbody.appendChild(renderRow(code, isActive, {
-      quotesMap,
-      selectedSet,
-      subscribedSet,
-      useChartButton: true,
-      callbacks
-    }));
-    if (isActive) {
-      tbody.appendChild(renderInlineChartRow(code, {
-        chartInstances,
-        quotesMap,
-        callbacks
-      }));
+export function renderTableView(wrap, options = {}) {
+  if (!wrap) return;
+  const { watchList = [], expandedCodes = new Set(), callbacks = {} } = options;
+  const restore = rememberFocus(wrap);
+  const existing = wrap.querySelector('#watch-tbody');
+  if (!existing) options.beforeRerenderClean?.();
+  if (!watchList.length) {
+    wrap.replaceChildren(el('div', { class: 'empty' },
+      icon('watch'), el('strong', {}, '自选列表空空如也'),
+      el('p', {}, '搜索代码、名称或拼音即可添加。多个代码用逗号或空格分隔。'),
+      el('button', { on: { click: () => document.getElementById('code-input')?.focus() } }, icon('plus'), '添加第一个标的')
+    ));
+    return;
+  }
+
+  const tbody = existing || el('tbody', { id: 'watch-tbody' });
+  // 增删自选只更新有变化的行。保留原有的画布、缩放和键盘焦点。
+  const rows = new Map();
+  const charts = new Map();
+  if (existing) {
+    const wanted = new Set(watchList);
+    for (const row of Array.from(tbody.rows)) {
+      const code = row.dataset.code || row.dataset.chartFor;
+      if (!wanted.has(code) || (row.dataset.chartFor && !expandedCodes.has(code))) row.remove();
+      else if (row.dataset.code) rows.set(code, row);
+      else charts.set(code, row);
     }
   }
-  table.appendChild(tbody);
-  wrap.appendChild(table);
-
-  if (typeof callbacks.onAfterMountCharts === 'function') {
-    callbacks.onAfterMountCharts();
+  const rowOptions = { ...options, useChartButton: true };
+  let cursor = tbody.firstElementChild;
+  function place(node) {
+    if (node === cursor) cursor = cursor.nextElementSibling;
+    else tbody.insertBefore(node, cursor);
   }
+  for (const code of watchList) {
+    const active = expandedCodes.has(code);
+    const row = rows.get(code);
+    if (row) {
+      updateRowQuoteCells(code, options.quotesMap?.get(code), row);
+      row.querySelector('input[data-code]').checked = !!options.selectedSet?.has(code);
+      row.querySelector('input[data-code-sub]').checked = !!options.subscribedSet?.has(code);
+      if (row.classList.contains('active') !== active) setChartExpanded(row, active);
+    }
+    place(row || renderRow(code, active, rowOptions));
+    if (active) place(charts.get(code) || renderInlineChartRow(code, options));
+  }
+  const head = buildWatchHead(options);
+  if (existing) {
+    tbody.parentElement.tHead.replaceWith(head);
+  } else {
+    wrap.replaceChildren(el('table', { class: 'watch-table', 'aria-label': '自选行情' }, head, tbody));
+  }
+  callbacks.onAfterMountCharts?.();
   restore();
 }
 
-export function updateRowQuoteCells(code, quote) {
-  const row = document.querySelector(`#watch-tbody tr[data-code="${code}"]`);
-  if (!row) return;
-  const q = quote;
-  if (!q) return;
-  const allCells = row.querySelectorAll('td');
-  if (allCells.length < 9) return;
+// 一次遍历当前自选行，避免对每个代码从文档起点重新查找。
+export function updateWatchQuotes(quotesMap) {
+  for (const row of document.querySelectorAll('#watch-tbody > tr[data-code]')) {
+    const code = row.dataset.code;
+    updateRowQuoteCells(code, quotesMap.get(code), row);
+  }
+}
+
+function setCellText(cell, value) {
+  if (cell.textContent !== value) cell.textContent = value;
+}
+
+export function updateRowQuoteCells(code, q, row = document.querySelector(`#watch-tbody tr[data-code="${code}"]`)) {
+  if (!row || !q || row.cells.length < 9) return;
+  const cells = row.cells;
   const stale = q.stale === true;
-  row.classList.toggle('stale', stale);
-  if (stale) row.setAttribute('data-stale', 'true');
-  else row.removeAttribute('data-stale');
-  row.title = stale ? STALE_QUOTE_TITLE : (row.classList.contains('active') ? '点击关闭 K 线' : '点击查看 K 线');
+  if (row.classList.contains('stale') !== stale) {
+    row.classList.toggle('stale', stale);
+    if (stale) {
+      row.dataset.stale = 'true';
+      cells[4].title = STALE_QUOTE_TITLE;
+    } else {
+      row.removeAttribute('data-stale');
+      cells[4].removeAttribute('title');
+    }
+    row.title = stale ? STALE_QUOTE_TITLE : (row.classList.contains('active') ? '点击关闭 K 线' : '点击查看 K 线');
+  }
   const dir = priceDirection(Number(q.changePercent));
   const isFuture = q.type === 'future' || q.type === 'futures_global' || isFutureCode(code);
   const priceDecimals = Number.isInteger(q.priceDecimals) && q.priceDecimals >= 0
     ? q.priceDecimals
     : (isFuture && q.priceTick && q.priceTick < 0.01 ? 3 : 2);
 
-  const getCell = (field, fallbackIndex) => row.querySelector(`td[data-field="${field}"]`) || allCells[fallbackIndex];
-
-  const nameCell = getCell('name', 3);
-  if (nameCell) nameCell.textContent = q.name || '...';
-
-  const priceCell = getCell('price', 4);
-  if (priceCell) {
-    priceCell.textContent = formatNumber(q.price, priceDecimals);
-    priceCell.className = `num ${dir}`;
-    if (stale) priceCell.title = STALE_QUOTE_TITLE;
-    else priceCell.removeAttribute('title');
+  // renderRow 的代码与名称位于第 2、3 列，CSS 窄屏重排不改变 DOM 顺序。
+  if (q.name && q.name !== cells[2].textContent && row.classList.contains('active')) {
+    const chart = row.nextElementSibling;
+    const title = chart?.querySelector('.chart-inline-title strong');
+    if (title) title.textContent = q.name;
+    chart?.querySelector('.chart-pane-intraday')?.setAttribute('aria-label', q.name + ' 分时图');
+    chart?.querySelector('.chart-pane-kline')?.setAttribute('aria-label', q.name + ' K线图');
   }
-
-  const percentCell = getCell('percent', 5);
-  if (percentCell) {
-    percentCell.textContent = formatPercent(q.changePercent);
-    percentCell.className = `num ${dir}`;
-  }
-
-  const openCell = getCell('open', 6);
-  if (openCell) openCell.textContent = formatPriceWithPercent(q.open, q.openChangePercent);
-
-  const volCell = getCell('volume', 7);
-  if (volCell) volCell.textContent = isFuture ? (q.volume ? `${Math.round(q.volume).toLocaleString('en-US')}` : '-') : formatNumber(q.volumeRatio);
-
-  const amtCell = getCell('amount', 8);
-  if (amtCell) amtCell.textContent = isFuture ? (q.openInterest ? `持仓 ${Math.round(q.openInterest).toLocaleString('en-US')}` : '-') : formatAmount(q.amount);
+  setCellText(cells[2], q.name || '...');
+  setCellText(cells[4], formatNumber(q.price, priceDecimals));
+  setCellText(cells[5], formatPercent(q.changePercent));
+  const cls = `num ${dir}`;
+  if (cells[4].className !== cls) cells[4].className = cls;
+  if (cells[5].className !== cls) cells[5].className = cls;
+  setCellText(cells[6], formatPriceWithPercent(q.open, q.openChangePercent));
+  setCellText(cells[7], isFuture ? (q.volume ? Math.round(q.volume).toLocaleString('en-US') : '-') : formatNumber(q.volumeRatio));
+  setCellText(cells[8], isFuture ? (q.openInterest ? `持仓 ${Math.round(q.openInterest).toLocaleString('en-US')}` : '-') : formatAmount(q.amount));
 }

@@ -101,12 +101,16 @@ import {
   renderTableView,
   renderRow,
   renderInlineChartRow,
+  updateWatchChartRow,
+  updateWatchQuotes,
+  updateWatchSelection,
   buildWatchHeaderCheckbox as buildWatchHeaderCheckboxView,
   updateWatchHeaderCheckbox as updateWatchHeaderCheckboxView,
   updateRowQuoteCells as updateRowQuoteCellsView
 } from './views/monitorTableView.js';
 import {
   buildMomentumHeaderCheckbox,
+  updateMomentumSubscriptions,
   renderMomentumChartRow
 } from './views/momentumView.js';
 
@@ -408,8 +412,7 @@ export const monitorChartMgr = new ChartRowManager({
   getQuote: (code) => state.quotes.get(code),
   isExpanded: (code) => state.expandedCodes.has(code),
   resolveTradeDate: (code, data) => resolveInitialTradeDate(code, data),
-  isLatestKlineDate: (inst, date) => isLatestKlineDate(inst, date),
-  onStateChange: () => renderData()
+  isLatestKlineDate: (inst, date) => isLatestKlineDate(inst, date)
 });
 export const chartInstanceMap = monitorChartMgr.klineCtlMap;
 export const intradayChartCtlMap = monitorChartMgr.intradayCtlMap;
@@ -441,8 +444,7 @@ export const momentumChartMgr = new ChartRowManager({
   getTradingDates: () => state.tradingDates || [],
   getChartInstances: () => state.momentum.chartInstances,
   getQuote: (code) => state.quotes.get(code),
-  isExpanded: (code) => state.momentum.expandedCodes.has(code),
-  onStateChange: () => renderMomentumSection()
+  isExpanded: (code) => state.momentum.expandedCodes.has(code)
 });
 export const momentumChartCtlMap = momentumChartMgr.klineCtlMap;
 
@@ -615,10 +617,8 @@ function updateWatchHeaderCheckbox() {
   updateWatchHeaderCheckboxView(state.watchList, state.selected);
 }
 
-function renderTable() {
-  const wrap = document.getElementById('table-wrap');
-  if (!wrap) return;
-  renderTableView(wrap, {
+function watchTableOptions() {
+  return {
     watchList: state.watchList,
     quotesMap: state.quotes,
     selectedSet: state.selected,
@@ -660,7 +660,11 @@ function renderTable() {
         }
       }
     }
-  });
+  };
+}
+
+function renderTable() {
+  renderTableView(document.getElementById('table-wrap'), watchTableOptions());
 }
 
 function renderStatus() {
@@ -724,7 +728,7 @@ function updateIntradayStatusForCode(code, statusEl) {
 function renderData() {
   updateMonitorAutoRefreshButton();
   renderTable();
-  renderMomentumSection();
+  updateMomentumSubscriptions(state.subscribed);
   updateVoiceHint();
   updateAlertHint();
   renderStatus();
@@ -773,10 +777,8 @@ export function handleAddCodes(codes, { message = null } = {}) {
   const newCodes = monitorCtrl.addCodes(codes);
   renderData();
   refreshNow();
-  // Phase 8: 添加即预热 K 线缓存
-  if (newCodes.length) {
-    preloadKlineForCodes(newCodes);
-  }
+  // 批量添加只拉报价，避免未展开的图表反复读写整份本地 K 线缓存。
+  if (newCodes.length === 1) preloadKlineForCodes(newCodes);
   if (message) {
     flashInfo(message);
   }
@@ -830,12 +832,14 @@ function handleToggleSelect(code, checked) {
 
 function handleSelectAll() {
   state.selected = new Set(state.watchList);
-  renderData();
+  updateWatchSelection(state.watchList, state.selected);
+  renderStatus();
 }
 
 function handleSelectNone() {
   state.selected.clear();
-  renderData();
+  updateWatchSelection(state.watchList, state.selected);
+  renderStatus();
 }
 
 async function handleDeleteSelected() {
@@ -1260,21 +1264,17 @@ export function openChart(code) {
   if (state.expandedCodes.has(code)) return;
   state.expandedCodes.add(code);
   state.chartInstances.set(code, createChartState(DEFAULT_PERIOD));
+  updateWatchChartRow(code, watchTableOptions());
+  mountChartForCode(code);
   loadKlineForCode(code);
-  renderData();
 }
 
 export function closeChart(code) {
   if (!code || !state.expandedCodes.has(code)) return;
   state.expandedCodes.delete(code);
-  const inst = state.chartInstances.get(code);
-  if (inst) {
-    if (inst.abort) try { inst.abort.abort(); } catch { /* ignore */ }
-    if (inst.intradayAbort) try { inst.intradayAbort.abort(); } catch { /* ignore */ }
-    state.chartInstances.delete(code);
-  }
   monitorChartMgr.destroyCharts(code);
-  renderData();
+  state.chartInstances.delete(code);
+  updateWatchChartRow(code, watchTableOptions());
 }
 
 export function closeAllCharts() {
@@ -1479,20 +1479,13 @@ const monitorCtrl = createMonitorController({
     try { updateChartLastTickMulti(); } catch (error) { console.warn('updateChartLastTickMulti failed:', error); }
   },
   onRefresh: () => {
-    for (const code of state.watchList) if (state.quotes.has(code)) updateRowQuoteCells(code);
+    updateWatchQuotes(state.quotes);
     for (const item of state.momentum.items || []) if (state.quotes.has(item.code)) updateMomentumQuoteCells(item.code);
     applyLiveTicksToLimitUp();
   },
   onStatus: renderStatus
 });
 function refreshNow() { return monitorCtrl.refresh(); }
-
-// Patch the data cells of an existing
-// <tr data-code="..."> in place. The row's <td> order is fixed by renderRow():
-// [check, sub, code, name, price, percent, openPct, volumeRatio, amount, op].
-function updateRowQuoteCells(code) {
-  updateRowQuoteCellsView(code, state.quotes.get(code));
-}
 
 function mergeQuotesIntoMomentumItems() {
   return momentumCtrl.mergeQuotesIntoItems();
@@ -1514,7 +1507,8 @@ function handleMonitorAutoRefreshToggle(enabled) {
     stopMonitorTimer();
     state.autoRefreshPausedBySchedule = false;
   }
-  renderData();
+  updateMonitorAutoRefreshButton();
+  renderStatus();
 }
 
 function applyDataRefreshSchedule() {
@@ -1601,7 +1595,7 @@ export function startApp(root) {
   state.limitUp.refreshInterval = luSettings.refreshInterval;
   state.limitUp.pinnedCodes = new Set(getLimitUpPinnedCodes());
   state.momentum.pinnedCodes = new Set(getMomentumPinnedCodes());
-  renderMonitorPage(root);
+  // 初次渲染交给路由，避免在 hash 分派前重复建立整张自选表。
   refreshNow();
   startDataRefreshScheduleChecker();
   startVoiceScheduleChecker();

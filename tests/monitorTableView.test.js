@@ -3,6 +3,7 @@ import {
   updateWatchHeaderCheckbox,
   renderRow,
   renderTableView,
+  updateWatchQuotes,
   updateRowQuoteCells
 } from '../src/js/views/monitorTableView.js';
 
@@ -120,6 +121,23 @@ QUnit.module('views.monitorTableView', (hooks) => {
     });
     t.equal(freshRow.getAttribute('data-stale'), null);
     t.false(freshRow.classList.contains('stale'));
+  });
+
+  QUnit.test('刷新自选时只改动发生变化的报价单元格', (t) => {
+    const watchList = Array.from({ length: 200 }, (_, i) => 'sh' + (600000 + i));
+    const quotesMap = new Map(watchList.map(code => [code, { name: code, price: 12, changePercent: 1 }]));
+    renderTableView(root, { watchList, quotesMap });
+    const tbody = root.querySelector('tbody');
+    const observer = new window.MutationObserver(() => {});
+    observer.observe(tbody, { subtree: true, childList: true, attributes: true, characterData: true });
+    updateWatchQuotes(quotesMap);
+    t.equal(observer.takeRecords().length, 0, '相同行情不会引发 DOM 写入');
+    quotesMap.get(watchList[199]).price = 13;
+    updateWatchQuotes(quotesMap);
+    const cell = tbody.lastElementChild.querySelector('[data-field="price"]');
+    t.equal(cell.textContent, '13.00');
+    t.true(observer.takeRecords().every(record => cell.contains(record.target)));
+    observer.disconnect();
   });
 
   QUnit.test('updateRowQuoteCells updates quote cells in place via data-field', (t) => {

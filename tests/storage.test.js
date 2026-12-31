@@ -116,6 +116,17 @@ QUnit.module('storage', (hooks) => {
     t.deepEqual(getWatchList(), ['sh600519', 'sz000001']);
   });
 
+  QUnit.test('批量添加一次写入，保留原顺序并过滤重复代码', (t) => {
+    setWatchList(['sh600519']);
+    let writes = 0;
+    const save = mock.setItem;
+    mock.setItem = (key, value) => { writes++; save(key, value); };
+    addToWatchList(['sz000001', 'sh600519', ' sz000001 ', 'usAAPL', null]);
+    t.deepEqual(getWatchList(), ['sh600519', 'sz000001', 'usAAPL']);
+    addToWatchList(['usAAPL', 'sz000001']);
+    t.equal(writes, 1);
+  });
+
   QUnit.test('addToWatchList ignores empty/null inputs', (t) => {
     addToWatchList('');
     addToWatchList(null);

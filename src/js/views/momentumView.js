@@ -1,4 +1,4 @@
-import { el, icon, rememberFocus, chartTrigger, checkTarget } from './ui.js';
+import { el, icon, rememberFocus, chartTrigger, checkTarget, setInlineChart } from './ui.js';
 // 10 日强势股视图组件与语义化单元格 Patch
 
 import {
@@ -44,6 +44,20 @@ export function buildMomentumHeaderCheckbox(items, selectedCodes, onSelectChange
   });
   input.indeterminate = selectedCount > 0 && selectedCount < codes.length;
   return input;
+}
+
+export function updateMomentumChartRow(code, ctx) {
+  const row = document.querySelector(`#momentum-table tr[data-momentum-code="${code}"]`);
+  if (!row) return;
+  const item = ctx.momentumState.items.find(entry => entry.code === code);
+  const expanded = ctx.momentumState.expandedCodes.has(code);
+  setInlineChart(row, expanded && item ? renderMomentumChartRow(item, row.cells.length, ctx) : null);
+}
+
+export function updateMomentumSubscriptions(subscribed) {
+  for (const input of document.querySelectorAll('#momentum-table input[data-momentum-sub]')) {
+    input.checked = subscribed.has(input.dataset.momentumSub);
+  }
 }
 
 export function renderMomentumChartRow(item, colCount, ctx) {

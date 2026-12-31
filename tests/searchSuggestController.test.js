@@ -151,6 +151,45 @@ QUnit.module('搜索联想控制器测试 (S10–S13 交互与生命周期)', (h
     ctrl.destroy();
   });
 
+  QUnit.test('闲置、批量输入不取快照，查询合并在途请求，关闭后停止轮询', async (t) => {
+    let calls = 0, finish;
+    const polling = new Set();
+    const ctrl = createSearchSuggestController({
+      inputElement: inputEl, dropdownElement: dropdownEl,
+      timers: {
+        ...createMockTimers(),
+        setInterval(fn) { polling.add(fn); return fn; },
+        clearInterval(fn) { polling.delete(fn); }
+      },
+      fetchFn(url) {
+        if (!url.includes('/spot/latest')) return mockFetch(url);
+        calls++;
+        return new Promise(resolve => { finish = () => resolve(mockFetch(url)); });
+      }
+    });
+    ctrl.bindEvents();
+    inputEl.focus();
+    ctrl.runSearch('');
+    ctrl.runSearch('sh600519,sz000001');
+    t.equal(calls, 0);
+    t.equal(polling.size, 0);
+    ctrl.runSearch('gz');
+    ctrl.runSearch('gzmt');
+    await new Promise(resolve => setTimeout(resolve, 0));
+    t.equal(calls, 1);
+    t.equal(polling.size, 1);
+    inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown' }));
+    finish();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    t.equal(ctrl.getState().activeIndex, 0, '首次响应也不会清除键盘选择');
+    inputEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    t.equal(polling.size, 0);
+    ctrl.runSearch('pah');
+    t.equal(calls, 1, '在有效期内复用快照');
+    ctrl.destroy();
+    t.equal(polling.size, 0);
+  });
+
   QUnit.test('快照定时刷新不清除已选中的搜索建议', async (t) => {
     let refreshSnapshot;
     const timers = {

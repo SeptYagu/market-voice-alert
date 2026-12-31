@@ -128,8 +128,9 @@ export function createMonitorController({ getState, fetchQuotes, fetchKline, sto
   }
   function addCodes(codes) {
     const state = getState();
-    const added = [...new Set(codes)].filter(code => !state.watchList.includes(code));
-    for (const code of added) storage.add(code);
+    const existing = new Set(state.watchList);
+    const added = [...new Set(codes)].filter(code => !existing.has(code));
+    if (added.length) storage.add(added.length === 1 ? added[0] : added);
     state.watchList = storage.get();
     return added;
   }

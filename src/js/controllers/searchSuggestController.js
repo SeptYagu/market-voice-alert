@@ -3,6 +3,7 @@ import {
   loadStockDictionary,
   createStockSearcher,
   detectQueryMode,
+  validateSpotSnapshot,
   normalizeQuery
 } from '../services/stockSearchService.js';
 import {
@@ -32,6 +33,8 @@ export function createSearchSuggestController(options = {}) {
   let queryId = 0;
   let debounceTimer = null;
   let spotRefreshTimer = null;
+  let spotRequest = null;
+  let destroyed = false;
   let isComposing = false;
 
   let isOpen = false;
@@ -71,28 +74,34 @@ export function createSearchSuggestController(options = {}) {
   }
 
   async function fetchSpotSnapshot() {
+    if (spotRequest || destroyed || document.visibilityState === 'hidden') return;
+    const request = new AbortController();
+    spotRequest = request;
     try {
-      const res = await fetchFn('/api/cache/spot/latest');
-      if (res.ok) {
-        const hadSnapshot = !!spotSnapshot;
-        spotSnapshot = await res.json();
-        if (currentQuery && isOpen && dictionary && (!hadSnapshot || candidates.length === 0)) {
-          runSearch(currentQuery);
-        }
+      const res = await fetchFn('/api/cache/spot/latest', { signal: request.signal });
+      if (!res.ok || request.signal.aborted) return;
+      const snapshot = await res.json();
+      if (request.signal.aborted) return;
+      spotSnapshot = snapshot;
+      // 请求返回时，用户可能已经移动了键盘选项或按下某个候选。
+      if (spotRefreshTimer !== null && isOpen && currentQuery && dictionary && activeIndex === null && !pendingPointerCandidate) {
+        runSearch(currentQuery);
       }
     } catch {
       // 保留旧快照或置空
+    } finally {
+      spotRequest = null;
     }
   }
 
   function startSpotRefreshLoop() {
-    if (spotRefreshTimer) timers.clearInterval(spotRefreshTimer);
-    fetchSpotSnapshot();
+    if (spotRefreshTimer !== null || destroyed) return;
+    if (!validateSpotSnapshot(spotSnapshot).valid) fetchSpotSnapshot();
     spotRefreshTimer = timers.setInterval(fetchSpotSnapshot, 30000);
   }
 
   function stopSpotRefreshLoop() {
-    if (spotRefreshTimer) timers.clearInterval(spotRefreshTimer);
+    if (spotRefreshTimer !== null) timers.clearInterval(spotRefreshTimer);
     spotRefreshTimer = null;
   }
 
@@ -126,6 +135,7 @@ export function createSearchSuggestController(options = {}) {
   }
 
   function renderDropdown() {
+    if (!isOpen) stopSpotRefreshLoop();
     if (!dropdownElement) return;
 
     // Only results are a listbox. Loading, empty and retry messages have no
@@ -311,6 +321,7 @@ export function createSearchSuggestController(options = {}) {
   }
 
   function runSearch(rawVal) {
+    if (destroyed) return;
     const currentId = ++queryId;
     currentQuery = rawVal;
     activeIndex = null;
@@ -324,6 +335,7 @@ export function createSearchSuggestController(options = {}) {
     }
 
     if (mode === 'overlong') {
+      stopSpotRefreshLoop();
       isOpen = true;
       candidates = [];
       statusNotice = '查询过长，请缩短输入';
@@ -332,6 +344,8 @@ export function createSearchSuggestController(options = {}) {
       return;
     }
 
+    // 空输入、批量粘贴和直接回车添加均无需拉取全市场快照。
+    startSpotRefreshLoop();
     if (!dictionary && !dictionaryLoading && !dictionaryError) {
       initDictionary();
     }
@@ -587,6 +601,10 @@ export function createSearchSuggestController(options = {}) {
       return;
     }
 
+    if (e.key === 'Escape' || e.key === 'Tab') {
+      if (debounceTimer) timers.clearTimeout(debounceTimer);
+      debounceTimer = null;
+    }
     if (e.key === 'Escape') {
       if (isOpen) {
         e.preventDefault();
@@ -611,10 +629,7 @@ export function createSearchSuggestController(options = {}) {
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       if (!isOpen) {
-        if (candidates.length) {
-          isOpen = true;
-          renderDropdown();
-        } else if (inputElement && inputElement.value.trim()) {
+        if (inputElement && inputElement.value.trim()) {
           runSearch(inputElement.value);
         }
         return;
@@ -648,6 +663,8 @@ export function createSearchSuggestController(options = {}) {
   }
 
   function handleFocus(e) {
+    if (blurTimer) timers.clearTimeout(blurTimer);
+    blurTimer = null;
     if (e.relatedTarget?.id === 'suggest-retry-btn') return;
     initDictionary();
     if (inputElement && inputElement.value.trim() && !isBatchQuery(inputElement.value)) {
@@ -656,6 +673,9 @@ export function createSearchSuggestController(options = {}) {
   }
 
   function handleBlur(e) {
+    stopSpotRefreshLoop();
+    if (debounceTimer) timers.clearTimeout(debounceTimer);
+    debounceTimer = null;
     // 如果焦点移向同一组件内的按钮 (如 + 添加按钮)，不立即丢弃目标
     if (e.relatedTarget && e.relatedTarget.closest('.add-row')) {
       return;
@@ -689,11 +709,11 @@ export function createSearchSuggestController(options = {}) {
     inputElement.addEventListener('blur', handleBlur);
     inputElement.addEventListener('compositionstart', handleCompositionStart);
     inputElement.addEventListener('compositionend', handleCompositionEnd);
-
-    startSpotRefreshLoop();
   }
 
   function destroy() {
+    destroyed = true;
+    spotRequest?.abort();
     if (debounceTimer) timers.clearTimeout(debounceTimer);
     if (blurTimer) timers.clearTimeout(blurTimer);
     blurTimer = null;

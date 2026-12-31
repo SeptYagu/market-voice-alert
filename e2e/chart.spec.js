@@ -164,6 +164,60 @@ test.describe('K 线图展开', () => {
     expect(after).toBe(before);
   });
 
+  test('批量添加只拉报价，操作第二行和全选保留第一行图表', async ({ page }) => {
+    const klineLoads = [];
+    page.on('request', req => {
+      const url = new URL(req.url());
+      if (url.pathname === '/api/cache/kline') klineLoads.push(url.searchParams.get('code'));
+    });
+    await page.goto('/');
+    await page.fill('#code-input', 'sh600519,sz000858');
+    await page.press('#code-input', 'Enter');
+    await expect(page.locator('#watch-tbody tr[data-code="sh600519"] .name')).toContainText('贵州茅台');
+    expect(klineLoads).toEqual([]);
+    const trigger = page.locator('#watch-tbody .chart-trigger');
+    await trigger.first().click();
+    await expect(page.locator('#intraday-status-sh600519')).toContainText('点');
+    const first = page.locator('tr[data-chart-for="sh600519"]');
+    const original = await first.locator('canvas').elementHandles();
+    expect(original.length).toBeGreaterThan(0);
+    await trigger.nth(1).click();
+    await expect(page.locator('#intraday-status-sz000858')).toContainText('点');
+    await expect(trigger.nth(1)).toHaveAttribute('aria-expanded', 'true');
+    await page.locator('#watch-select-all').check();
+    await expect(page.locator('#watch-tbody input[data-code]:checked')).toHaveCount(2);
+    await page.locator('tr[data-chart-for="sz000858"] .chart-close').click();
+    await expect(trigger.nth(1)).toBeFocused();
+    await expect(trigger.nth(1)).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('tr[data-chart-for="sz000858"]')).toHaveCount(0);
+    await page.locator('tr[data-code="sz000858"] .btn-link').click();
+    await page.locator('.app-modal-confirm-btn').click();
+    await expect(trigger).toHaveCount(1);
+    await page.fill('#code-input', 'sz000858');
+    await page.press('#code-input', 'Enter');
+    await expect(trigger).toHaveCount(2);
+    expect(await first.evaluate((row, canvases) => canvases.every(el => row.contains(el)), original)).toBe(true);
+  });
+
+  test('强势股图表在开关其他图表时保留原有画布', async ({ page }) => {
+    await page.route('**/api/cache/momentum/ten-day**', route => route.fulfill({ json: {
+      ok: true, data: { status: 'complete', date: '20260605', items: [
+        { code: 'sh600519', name: '甲', gainPercent: 55, maxGainPercent: 55, price: 90 },
+        { code: 'sz000858', name: '乙', gainPercent: 51, maxGainPercent: 51, price: 70 }
+      ] }
+    } }));
+    await page.goto('/');
+    await page.locator('#momentum-scan').click();
+    await page.locator('[data-momentum-code="sh600519"] .chart-trigger').click();
+    await expect(page.locator('#momentum-chart-status-sh600519')).toContainText('根');
+    const canvas = await page.locator('#momentum-chart-host-sh600519 canvas').first().elementHandle();
+    await page.locator('[data-momentum-code="sz000858"] .chart-trigger').click();
+    await expect(page.locator('#momentum-chart-status-sz000858')).toContainText('根');
+    await page.locator('[data-chart-for="sz000858"] .btn-close-chart').click();
+    await expect(page.locator('#momentum-chart-host-sz000858')).toHaveCount(0);
+    expect(await canvas.evaluate(node => node.isConnected)).toBe(true);
+  });
+
   test('监控页展开 2 只股票 → 2 个 K 线图同时存在', async ({ page }) => {
     await page.goto('http://127.0.0.1:5173/');
     await page.fill('#code-input', 'sh600519,sz000858');

@@ -10,6 +10,34 @@ test.describe('添加栏智能联想全链路', () => {
     await setupApiMocks(page);
   });
 
+  test('仅在搜索期间取全市场快照，清空或关闭后不再轮询', async ({ page }) => {
+    let calls = 0;
+    page.on('request', req => {
+      if (new URL(req.url()).pathname === '/api/cache/spot/latest') calls++;
+    });
+    await page.clock.install();
+    await page.goto('/');
+    const input = page.locator('#code-input');
+    await input.focus();
+    await page.clock.fastForward(35000);
+    await input.fill('sh600519,sz000858');
+    await page.clock.fastForward(500);
+    expect(calls).toBe(0);
+    await input.fill('gzmt');
+    await expect(page.locator('.suggest-item').first()).toContainText('贵州茅台');
+    await expect.poll(() => calls).toBe(1);
+    await page.clock.fastForward(31000);
+    await expect.poll(() => calls).toBe(2);
+    await input.press('Escape');
+    await page.clock.fastForward(35000);
+    expect(calls).toBe(2);
+    await input.fill('pah');
+    await expect.poll(() => calls).toBe(3);
+    await input.clear();
+    await page.clock.fastForward(35000);
+    expect(calls).toBe(3);
+  });
+
   test('实时完整快照中的新股可按中文名找到', async ({ page }) => {
     await page.route('**/api/cache/spot/latest**', async (route) => {
       await route.fulfill({

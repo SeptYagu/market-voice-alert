@@ -81,6 +81,26 @@ export function chartTrigger(code, display, expanded, onToggle) {
   }, display);
 }
 
+export function setChartExpanded(row, expanded) {
+  const trigger = row.querySelector('.chart-trigger');
+  row.classList.toggle('active', expanded);
+  trigger?.setAttribute('aria-expanded', String(expanded));
+  if (!row.classList.contains('stale')) row.title = expanded ? '点击关闭 K 线' : '点击查看 K 线';
+}
+
+// 图表行只跟随自己的报价行。关闭按钮被移除时把键盘焦点还给展开按钮。
+export function setInlineChart(row, chartRow) {
+  setChartExpanded(row, Boolean(chartRow));
+  if (chartRow) {
+    row.after(chartRow);
+  } else {
+    const next = row.nextElementSibling;
+    if (!next?.classList.contains('chart-row')) return;
+    if (next.contains(document.activeElement)) row.querySelector('.chart-trigger')?.focus({ preventScroll: true });
+    next.remove();
+  }
+}
+
 export function checkTarget(input, name) {
   input.setAttribute('aria-label', name);
   return el('label', { class: 'check-target', on: { click: event => event.stopPropagation() } }, input);
