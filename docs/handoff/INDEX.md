@@ -1,6 +1,10 @@
 # 交接文档索引 (Handoff Index)
 
+- [2026-12-31 开盘竞价量比与106项按需能力组合（候选）](2026-12-31-opening-auction-catalog-combined-handoff.md)
+
 - [2026-12-31 私有集合竞价存档（隔离候选）](2026-12-31-private-auction-archive-handoff.md)
+
+- [2026-12-31 固定 106 项按需能力（隔离候选）](2026-12-31-a-stock-data-catalog-handoff.md)
 
 - [2026-12-31 恢复分时图 0 轴](2026-12-31-restore-intraday-zero-axis-handoff.md)
 

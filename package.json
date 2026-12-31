@@ -22,7 +22,10 @@
     "ci": "npm run lint && npm run test && npm run e2e && npm run build",
     "test:integration": "node scripts/run-tests.mjs --integration",
     "test:spot-live": "node scripts/spot-smoke.mjs",
-    "auction:archive": "node scripts/auction-archive.mjs"
+    "auction:archive": "node scripts/auction-archive.mjs",
+    "data:catalog": "python -B tools/a-stock-data/catalog.py",
+    "data:query": "python -B tools/a-stock-data/query.py",
+    "test:data-catalog": "python -B tools/a-stock-data/test_catalog.py"
   },
   "dependencies": {
     "lightweight-charts": "^5.4.0"
