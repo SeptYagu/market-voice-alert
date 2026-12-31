@@ -36,6 +36,33 @@ async function hasAuctionDivider(host) {
   });
 }
 
+// 昨收价 0 轴应以主题文字色画成贯穿价格绘图区的独立横虚线；不要与普通网格同色。
+async function hasVisibleZeroLine(host) {
+  return host.evaluate(async node => {
+    const { getChartThemeColors } = await import('/src/js/chart.js');
+    const textColors = ['warm', 'light', 'dark'].map(theme => {
+      const hex = getChartThemeColors(theme).text.slice(1);
+      return [0, 2, 4].map(i => parseInt(hex.slice(i, i + 2), 16));
+    });
+    const canvas = [...node.querySelectorAll('canvas')].sort((a, b) => b.width - a.width)[0];
+    if (!canvas?.width || !canvas.height) return false;
+    const { width, height } = canvas;
+    const data = canvas.getContext('2d').getImageData(0, 0, width, height).data;
+    const start = Math.floor(width * 0.12);
+    const end = Math.ceil(width * 0.88);
+    for (let y = Math.floor(height * 0.22); y < height * 0.68; y++) {
+      let hits = 0;
+      for (let x = start; x < end; x++) {
+        const p = (y * width + x) * 4;
+        if (data[p + 3] === 255 && textColors.some(rgb =>
+          rgb.every((v, i) => Math.abs(v - data[p + i]) <= 2))) hits++;
+      }
+      if (hits > (end - start) * 0.20) return true;
+    }
+    return false;
+  });
+}
+
 for (const order of ['报价先到', '报价后到', '过期报价']) {
   test('收盘后涨停看板日 K 和竞价分隔线 · ' + order, async ({ page }) => {
     await page.clock.setFixedTime(new Date(today + 'T15:20:00+08:00'));
@@ -85,6 +112,7 @@ for (const order of ['报价先到', '报价后到', '过期报价']) {
     await expect(legend).toContainText(/2026-12-31.*开 18.63.*高 18.65.*低 18.21.*收 18.65.*340,503/);
     const intraday = page.locator('#lu-intraday-chart-host-sh600850');
     await expect.poll(() => hasAuctionDivider(intraday)).toBe(true);
+    await expect.poll(() => hasVisibleZeroLine(intraday)).toBe(true);
     // 看板列表刷新成功而补取报价失败，保留当日已确认的末柱。
     await page.route('**/api/tencent/**', route => route.fulfill({ status: 503, body: '' }));
     await page.evaluate(async () => {
@@ -106,5 +134,6 @@ for (const order of ['报价先到', '报价后到', '过期报价']) {
     await page.locator('#theme-toggle').click();
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(() => hasAuctionDivider(intraday)).toBe(true);
+    await expect.poll(() => hasVisibleZeroLine(intraday)).toBe(true);
   });
 }

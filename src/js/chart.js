@@ -899,7 +899,7 @@ export function createIntradayChart(container, opts = {}) {
     if (currentPrevClose > 0) {
       zeroLine = priceSeries.createPriceLine({
         price: currentPrevClose,
-        color: colors.grid,
+        color: colors.text,
         lineWidth: 1,
         lineStyle: LineStyle.Dotted,
         axisLabelVisible: false,
@@ -1011,7 +1011,7 @@ export function createIntradayChart(container, opts = {}) {
     averageSeries.applyOptions({ color: INTRADAY_AVG_COLOR });
     volumeSeries.applyOptions({ color: c.up });
     if (zeroLine) {
-      zeroLine.applyOptions({ color: c.grid });
+      zeroLine.applyOptions({ color: c.text });
     }
   }
 

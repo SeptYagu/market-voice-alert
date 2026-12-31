@@ -1,5 +1,7 @@
 # 交接文档索引 (Handoff Index)
 
+- [2026-12-31 恢复分时图 0 轴](2026-12-31-restore-intraday-zero-axis-handoff.md)
+
 - [2026-12-31 涨停看板日 K 末柱与集合竞价分隔线](2026-12-31-daily-auction-handoff.md)
 
 - [2026-12-31 自选长列表、图表与搜索的客户端开销](2026-12-31-client-performance-handoff.md)
