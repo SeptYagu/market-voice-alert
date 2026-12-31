@@ -67,7 +67,7 @@ export function parseBatchInputDetails(input, currentWatchList = []) {
       if (!seenValid.has(norm)) {
         seenValid.add(norm);
         validCodes.push(norm);
-        if (existingSet.has(norm)) {
+        if (existingSet.has(norm.toLowerCase())) {
           duplicateCodes.push(norm);
         } else {
           newCodes.push(norm);
@@ -90,7 +90,11 @@ export function parseBatchInputDetails(input, currentWatchList = []) {
 }
 
 export function buildExportText(codes) {
-  return (codes || []).map(stripPrefix).filter(Boolean).join('\n');
+  return (codes || []).filter(Boolean).map((code) => {
+    const bare = stripPrefix(code);
+    // Keep the legacy short form only when importing it restores the same instrument.
+    return bare !== code && normalizeCode(bare) === code ? bare : code;
+  }).join('\n');
 }
 
 export function buildExportCsv(codes, quotesMap) {
@@ -111,7 +115,8 @@ export function buildExportCsv(codes, quotesMap) {
     const pct = q && Number.isFinite(Number(q.changePercent)) ? Number(q.changePercent).toFixed(2) : '';
     const open = q && Number.isFinite(Number(q.open)) ? Number(q.open).toFixed(decimals) : '';
     const vol = q && Number.isFinite(Number(q.volume)) ? Math.round(Number(q.volume)) : '';
-    const amount = q && Number.isFinite(Number(q.amount)) ? Number(q.amount) : '';
+    const value = isFuture ? (q?.openInterest ?? undefined) : q?.amount;
+    const amount = q && (!isFuture || value !== '') && Number.isFinite(Number(value)) ? Number(value) : '';
     const type = isFuture ? '期货' : '股票';
     rows.push([displayCode, name, price, pct, open, vol, amount, type].join(','));
   }
