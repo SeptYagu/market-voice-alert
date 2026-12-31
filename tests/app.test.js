@@ -513,6 +513,20 @@ QUnit.module('app.LIMIT_UP_REFRESH_OPTIONS', () => {
 QUnit.module('app.applyLimitUpFetchResult', () => {
   const item = (code) => ({ code, name: 'X', price: 10, changePercent: 10, limitUpCount: 1 });
 
+  QUnit.test('刷新及空池回退都保留当日已确认的看板价格和日 K 报价', t => {
+    const code = 'sh600850';
+    const raw = [{ code, price: 16.95, changePercent: 0, limitUpCount: 2 }];
+    const liveQuote = { code, price: 18.65, changePercent: 10.03, quoteDate: '20261231' };
+    const prev = { selectedDate: '2026-12-31', items: [{ ...raw[0], liveQuote }], lastNonEmptyItems: raw };
+    for (const list of [raw, []]) {
+      const result = applyLimitUpFetchResult(prev, list);
+      t.strictEqual(result.items[0].liveQuote, liveQuote);
+      t.equal(result.items[0].price, 18.65);
+      t.equal(result.items[0].changePercent, 10.03);
+    }
+    t.equal(applyLimitUpFetchResult({ ...prev, selectedDate: '2026-12-30' }, raw).items[0].price, 16.95);
+  });
+
   QUnit.test('non-empty items: updates items/groups and refreshes cache', (t) => {
     const prev = {
       items: [], groups: [], lastNonEmptyItems: [], lastNonEmptyAt: null, consecutiveEmptyFetches: 3

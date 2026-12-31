@@ -113,6 +113,7 @@ export function applyKlineDataToChart(ctl, inst, data) {
   if (!ctl || !inst || !data) return;
   if (typeof ctl.setPeriod === 'function') ctl.setPeriod(inst.period);
   const activeRange = inst._visibleRange || (typeof ctl.getVisibleRange === 'function' ? ctl.getVisibleRange() : null);
+  const followDaily = activeRange && inst.period === '1d' && ctl.isLatestVisible?.();
   const candles = formatCandleColors(data.items, data.code, data.name);
   ctl.setKline(candles);
   ctl.setVolume(formatVolumeBars(data.items));
@@ -123,7 +124,9 @@ export function applyKlineDataToChart(ctl, inst, data) {
     if (series.length) ctl.setMA(n, series, MA_COLORS[i] || '#888');
   }
   if (activeRange) {
-    inst._visibleRange = activeRange;
+    inst._visibleRange = followDaily && candles.length
+      ? { ...activeRange, to: candles.at(-1).time }
+      : activeRange;
   }
   restoreRangeOrFit(ctl, inst._visibleRange);
 }

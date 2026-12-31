@@ -26,6 +26,20 @@ import {
 
 import { DEFAULT_PERIOD } from '../kline.js';
 
+function withBoardQuote(item, quote) {
+  return {
+    ...item,
+    liveQuote: quote.quoteDate ? quote : undefined,
+    price: quote.price,
+    change: Number.isFinite(quote.change) ? quote.change : item.change,
+    changePercent: Number.isFinite(quote.changePercent) ? quote.changePercent : item.changePercent,
+    amount: quote.amount > 0 ? quote.amount : item.amount,
+    open: quote.open > 0 ? quote.open : item.open,
+    openChangePercent: Number.isFinite(quote.openChangePercent) ? quote.openChangePercent : item.openChangePercent,
+    volumeRatio: quote.volumeRatio ?? item.volumeRatio
+  };
+}
+
 export function applyLimitUpFetchResult(luState, items) {
   const prev = luState || {};
   const now = new Date();
@@ -39,7 +53,7 @@ export function applyLimitUpFetchResult(luState, items) {
     }
   }
   const retainQuotes = list => saved.size
-    ? list.map(it => saved.has(it.code) ? { ...it, liveQuote: saved.get(it.code) } : it)
+    ? list.map(it => saved.has(it.code) ? withBoardQuote(it, saved.get(it.code)) : it)
     : list;
   if (Array.isArray(items) && items.length > 0) {
     const next = {
@@ -275,17 +289,7 @@ export function createLimitUpController(appContext) {
                 q = pickLimitUpQuote(q, shared.get(it.code));
                 if (currentLu.expandedCodes.has(it.code)) limitUpChartMgr.applyLiveTick(it.code, q);
               }
-              return {
-                ...it,
-                liveQuote: q.quoteDate === day ? q : undefined,
-                price: q.price,
-                change: Number.isFinite(q.change) ? q.change : it.change,
-                changePercent: Number.isFinite(q.changePercent) ? q.changePercent : it.changePercent,
-                amount: q.amount > 0 ? q.amount : it.amount,
-                open: q.open > 0 ? q.open : it.open,
-                openChangePercent: Number.isFinite(q.openChangePercent) ? q.openChangePercent : it.openChangePercent,
-                volumeRatio: q.volumeRatio ?? it.volumeRatio
-              };
+              return withBoardQuote(it, q);
             });
             currentLu.groups = buildLimitUpGroupsForState(currentLu);
             if (!patchLimitUpQuoteCells()) {

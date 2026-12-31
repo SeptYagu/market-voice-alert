@@ -535,6 +535,10 @@ export function createKlineChart(container, opts = {}) {
 
   return {
     setKline,
+    isLatestVisible() {
+      const range = chart.timeScale().getVisibleLogicalRange();
+      return latestTime !== null && !!range && range.to >= klineDataMap.size - 1;
+    },
     setVolume,
     setMA,
     updateKline,
