@@ -22,6 +22,13 @@ QUnit.module('Live daily bar belongs to its quote trading date', hooks => {
   hooks.beforeEach(() => { oldFetch = globalThis.fetch; });
   hooks.afterEach(() => { globalThis.fetch = oldFetch; });
 
+  QUnit.test('收盘日柱不被同日较早且累计成交量更小的报价覆盖', t => {
+    const items = [{ time: '2026-12-31', open: 18.63, high: 18.65, low: 18.21, close: 18.65, volume: 340503 }];
+    const quote = { price: 18.42, volume: 259000, quoteDate: '20261231', updateTime: '20261231145000' };
+    const now = new Date('2026-12-31T15:20:00+08:00');
+    t.strictEqual(applyLiveQuoteToKline(items, quote, '1d', 'sh600850', now), items);
+  });
+
   QUnit.test('actual parsed old quotes cannot alter current daily bars or chart series', t => {
     for (const code of codes) {
       for (const stale of [false, true]) {

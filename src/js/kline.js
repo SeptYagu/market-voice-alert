@@ -659,6 +659,13 @@ export function applyLiveQuoteToKline(items, quote, period, code, now = new Date
     const clockMinutes = clockParts.hour * 60 + clockParts.minute;
     const isContinuousTrading = clockMinutes >= 9 * 60 + 30;
 
+    // 收盘重验取得了成交量更完整的同日日柱，不能再被盘中快照倒写。
+    if (!last.preview && lastDate === targetDate && clockMinutes >= 15 * 60 &&
+        Number(last.volume) > (quoteVolume || 0)) {
+      const minutes = getQuoteBeijingTimeMinutes(quote, targetDate);
+      if (minutes !== null && minutes < 15 * 60) return items;
+    }
+
     if (last.preview) {
       const quoteTimeMinutes = getQuoteBeijingTimeMinutes(quote, targetDate);
       const isPostOpenTime = quoteTimeMinutes !== null && quoteTimeMinutes >= 9 * 60 + 25;

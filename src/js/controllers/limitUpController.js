@@ -14,7 +14,7 @@ import {
   getAdjacentTradingDates,
   resolveLatestTradingDate
 } from '../tradeCalendar.js';
-import { getBeijingDate } from '../time.js';
+import { getBeijingClockParts, getBeijingDate } from '../time.js';
 import { fetchQuotes } from '../api.js';
 import {
   createChartState
@@ -46,20 +46,27 @@ export function applyLimitUpFetchResult(luState, items) {
   const sortKey = prev.sortKey || 'amount';
   // 列表刷新和行情补取不是同时返回的。按标的保留本交易日最后一笔有效报价。
   const day = prev.selectedDate?.replaceAll('-', '');
-  const saved = new Map();
+  // 个别标的可能暂时缺席某轮列表。只在相同交易日保留缺席标的的报价。
+  const saved = new Map(day && prev.retainedDay === day ? prev.absentQuotes : []);
+  const closed = getBeijingClockParts(now).hour >= 15 && prev.selectedDate === getBeijingDate(now);
   if (day) {
     for (const item of prev.items || []) {
       if (item.liveQuote?.quoteDate === day && !item.liveQuote.stale) saved.set(item.code, item.liveQuote);
     }
   }
-  const retainQuotes = list => saved.size
-    ? list.map(it => saved.has(it.code) ? withBoardQuote(it, saved.get(it.code)) : it)
-    : list;
+  const retainQuotes = list => saved.size ? list.map(it => {
+    const quote = saved.get(it.code);
+    saved.delete(it.code);
+    if (!quote || (closed && items?.length && quote.updateTime < day + '150000')) return it;
+    return withBoardQuote(it, quote);
+  }) : list;
   if (Array.isArray(items) && items.length > 0) {
     const next = {
       ...prev,
       sortKey,
       items: retainQuotes(items),
+      retainedDay: day,
+      absentQuotes: saved,
       lastNonEmptyItems: items,
       lastNonEmptyAt: now,
       consecutiveEmptyFetches: 0
@@ -72,6 +79,8 @@ export function applyLimitUpFetchResult(luState, items) {
     ...prev,
     sortKey,
     items: displayItems,
+    retainedDay: day,
+    absentQuotes: saved,
     consecutiveEmptyFetches: (Number(prev.consecutiveEmptyFetches) || 0) + 1
   };
   return { ...next, groups: buildLimitUpGroupsForState(next) };
@@ -383,6 +392,7 @@ export function createLimitUpController(appContext) {
     lu.selectedDate = newDate || getBeijingDate();
     lu.forceRefreshOnce = lu.selectedDate === getBeijingDate();
     lu.items = [];
+    lu.absentQuotes = new Map();
     lu.groups = buildLimitUpGroupsForState(lu);
     lu.lastNonEmptyItems = [];
     lu.lastNonEmptyAt = null;

@@ -525,6 +525,9 @@ QUnit.module('app.applyLimitUpFetchResult', () => {
       t.equal(result.items[0].changePercent, 10.03);
     }
     t.equal(applyLimitUpFetchResult({ ...prev, selectedDate: '2026-12-30' }, raw).items[0].price, 16.95);
+    const missing = applyLimitUpFetchResult(prev, [{ code: 'sh600001', price: 10, limitUpCount: 1 }]);
+    t.equal(applyLimitUpFetchResult(missing, raw).items[0].price, 18.65, '同日短暂缺席后仍保留报价');
+    t.equal(applyLimitUpFetchResult({ ...missing, selectedDate: '2026-12-30' }, raw).items[0].price, 16.95);
   });
 
   QUnit.test('non-empty items: updates items/groups and refreshes cache', (t) => {
