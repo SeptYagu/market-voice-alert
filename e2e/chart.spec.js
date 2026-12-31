@@ -1,7 +1,4 @@
 // K 线图展开 e2e
-// 注意：lightweight-charts 在 Playwright headless 中可能不创建 canvas 元素，
-// 但 chart instance 会正确创建并接受数据。我们只断言 host + status，
-// 不强求 canvas。
 import { test, expect } from '@playwright/test';
 import { setupApiMocks, clearLocalStorage, stubWebSpeech, stubNotification, DEFAULT_TIMEOUT } from './helpers.js';
 import { TENCENT_QUOTES_BODY_1 } from './fixtures/tencent-quotes.js';
@@ -45,6 +42,33 @@ test.describe('K 线图展开', () => {
     await expect(page.locator('#chart-host-sh600519')).toBeVisible();
     // 状态显示已加载
     await expect(page.locator('#chart-status-sh600519')).toContainText(/\d+ 根/, { timeout: DEFAULT_TIMEOUT });
+  });
+
+  test('K 线与成交量独立分窗，切换主题和收窄页面后仍有分界', async ({ page }) => {
+    await page.goto('/');
+    await page.fill('#code-input', 'sh600519');
+    await page.press('#code-input', 'Enter');
+    await page.locator('tr[data-code="sh600519"] td.code').click();
+    await expect(page.locator('#chart-status-sh600519')).toContainText(/\d+ 根/);
+
+    const host = page.locator('#chart-host-sh600519');
+    // Lightweight Charts 在两块绘图区之间插入一行横跨坐标轴的分隔单元格。
+    const divider = host.locator('td[colspan="3"]');
+    await expect(divider).toBeVisible();
+    const warmColor = await divider.evaluate(el => getComputedStyle(el).backgroundColor);
+    await page.locator('#theme-toggle').click();
+    await page.locator('#theme-toggle').click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(divider).not.toHaveCSS('background-color', warmColor);
+    await expect(divider).not.toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+    const price = await host.locator('tr').nth(0).boundingBox();
+    const line = await divider.boundingBox();
+    const volume = await host.locator('tr').nth(2).boundingBox();
+    expect(price.height).toBeGreaterThan(volume.height);
+    expect(volume.height).toBeGreaterThan(50);
+    expect(line.width).toBe(price.width);
+    expect(price.y + price.height).toBe(line.y);
+    expect(line.y + line.height).toBe(volume.y);
   });
 
   test('K 线数据加载后 chart-host 不应被清空（回归测试）', async ({ page }) => {

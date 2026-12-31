@@ -24,7 +24,7 @@
     "test:spot-live": "node scripts/spot-smoke.mjs"
   },
   "dependencies": {
-    "lightweight-charts": "^4.2.0"
+    "lightweight-charts": "^5.4.0"
   },
   "devDependencies": {
     "@playwright/test": "^1.48.0",

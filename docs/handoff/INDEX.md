@@ -1,5 +1,7 @@
 # 交接文档索引 (Handoff Index)
 
+- [2026-12-31 K 线与成交量分窗、站点图标](2026-12-31-kline-panes-favicon-handoff.md)
+
 - [2026-12-30 腾讯缺失涨幅与退订语音](2026-12-30-quote-percent-and-subscription-handoff.md)
 
 - [2026-12-30 定时语音与价格提醒的独立停用](2026-12-30-independent-speech-switches-handoff.md)
