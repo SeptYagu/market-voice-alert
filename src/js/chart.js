@@ -263,9 +263,11 @@ export function createKlineChart(container, opts = {}) {
   const volumeDataMap = new Map();
   const detailLegend = _createDetailLegend(container, 'kline-crosshair-detail');
   let lastCrosshairTime = null;
+  let latestTime = null;
 
-  function renderDetail(time) {
+  function renderDetail() {
     if (!detailLegend) return;
+    const time = klineDataMap.has(_timeKey(lastCrosshairTime)) ? lastCrosshairTime : latestTime;
     const key = _timeKey(time);
     const entry = klineDataMap.get(key);
     if (!entry) return;
@@ -297,10 +299,8 @@ export function createKlineChart(container, opts = {}) {
 
   if (typeof chart.subscribeCrosshairMove === 'function') {
     chart.subscribeCrosshairMove((param) => {
-      if (param && param.time !== undefined && param.time !== null) {
-        lastCrosshairTime = param.time;
-        renderDetail(param.time);
-      }
+      lastCrosshairTime = param?.time ?? null;
+      renderDetail();
     });
   }
 
@@ -323,7 +323,8 @@ export function createKlineChart(container, opts = {}) {
         prevClose: i > 0 ? arr[i - 1].close : null
       });
     }
-    if (arr.length) renderDetail(arr[arr.length - 1].time);
+    latestTime = arr.at(-1)?.time ?? null;
+    renderDetail();
   }
 
   function setVolume(bars) {
@@ -331,6 +332,7 @@ export function createKlineChart(container, opts = {}) {
     volumeSeries.setData(arr);
     volumeDataMap.clear();
     for (const bar of arr) volumeDataMap.set(_timeKey(bar.time), Number(bar.value));
+    renderDetail();
   }
 
   // Live-tick update API: mutates the LAST bar only, preserving the user's
@@ -340,6 +342,9 @@ export function createKlineChart(container, opts = {}) {
   // setData — callers should re-fetch the full series in that scenario).
   function updateKline(bar) {
     if (!bar) return;
+    const appended = latestTime !== null && !klineDataMap.has(_timeKey(bar.time));
+    const range = appended ? chart.timeScale().getVisibleLogicalRange() : null;
+    const atEnd = range && range.to >= klineDataMap.size - 1;
     try {
       candleSeries.update(bar);
     } catch {
@@ -359,7 +364,12 @@ export function createKlineChart(container, opts = {}) {
       }
     }
     klineDataMap.set(_timeKey(bar.time), { bar, prevClose });
-    renderDetail(bar.time);
+    latestTime = bar.time;
+    if (atEnd) {
+      // 仅在原末柱可见时跟随新交易日，保留用户的缩放和历史浏览位置。
+      chart.timeScale().setVisibleLogicalRange({ from: range.from + 1, to: range.to + 1 });
+    }
+    renderDetail();
   }
 
   function updateVolume(bar) {
@@ -371,6 +381,7 @@ export function createKlineChart(container, opts = {}) {
       return;
     }
     volumeDataMap.set(_timeKey(bar.time), Number(bar.value));
+    renderDetail();
   }
 
   function updateMA(period, lastPoint) {
@@ -383,7 +394,7 @@ export function createKlineChart(container, opts = {}) {
     }
     if (!maDataMap.has(period)) maDataMap.set(period, new Map());
     maDataMap.get(period).set(_timeKey(lastPoint.time), Number(lastPoint.value));
-    renderDetail(lastPoint.time);
+    renderDetail();
   }
 
   function setMA(period, data, color) {
@@ -405,7 +416,7 @@ export function createKlineChart(container, opts = {}) {
       (Array.isArray(data) ? data : []).map((point) => [_timeKey(point.time), Number(point.value)])
     ));
     series.setData(Array.isArray(data) ? data : []);
-    if (Array.isArray(data) && data.length) renderDetail(data[data.length - 1].time);
+    if (Array.isArray(data) && data.length) renderDetail();
   }
 
   function clearMA() {
@@ -543,6 +554,30 @@ export function createKlineChart(container, opts = {}) {
   };
 }
 
+// 竞价和连续交易的两个端点在压缩时间轴上相邻。直接用图表坐标，
+// 避免左右价格轴、容器宽度和像素比变化时分隔线偏离成交量柱。
+function auctionDivider(timeScale, getBoundary, getColor) {
+  const renderer = {
+    draw(target) {
+      const boundary = getBoundary();
+      if (!boundary) return;
+      const left = timeScale.timeToCoordinate(boundary.end);
+      const right = timeScale.timeToCoordinate(boundary.open);
+      if (left === null || right === null) return;
+      target.useBitmapCoordinateSpace(({ context, bitmapSize, horizontalPixelRatio, verticalPixelRatio }) => {
+        const x = Math.round((left + right) * horizontalPixelRatio / 2);
+        const width = Math.max(1, Math.round(horizontalPixelRatio));
+        context.fillStyle = getColor();
+        for (let y = 0; y < bitmapSize.height; y += 7 * verticalPixelRatio) {
+          context.fillRect(x, Math.round(y), width, Math.round(4 * verticalPixelRatio));
+        }
+      });
+    }
+  };
+  const views = [{ renderer: () => renderer }];
+  return { paneViews: () => views };
+}
+
 export function createIntradayChart(container, opts = {}) {
   if (!container) throw new Error('container required');
   const width = container.clientWidth || 400;
@@ -575,6 +610,10 @@ export function createIntradayChart(container, opts = {}) {
     ...buildChartOptions({ width, height, theme: currentTheme, period: '1m' }),
     ..._intradayChartInteractionOptions()
   });
+  let auctionBoundary = null;
+  if (opts.isAStock) {
+    chart.panes()[0].attachPrimitive(auctionDivider(chart.timeScale(), () => auctionBoundary, () => colors.crosshair));
+  }
   chart.applyOptions({ timeScale: _intradayTimeScaleOptions(colors) });
   // 横向网格改用 INTRADAY_PERCENT_TICKS 自定义档位（自定义 price lines），
   // 必须关掉原生水平网格，否则 4/8/12% 的原生网格会和自定义网格并存。
@@ -712,6 +751,7 @@ export function createIntradayChart(container, opts = {}) {
     const arr = Array.isArray(items) ? items : [];
     intradayDataMap.clear();
     lastDisplayCount = 0;
+    auctionBoundary = null;
     if (!arr.length) {
       currentPrevClose = null;
       if (detailLegend) {
@@ -774,6 +814,12 @@ export function createIntradayChart(container, opts = {}) {
       ? [...new Set([...timeline, ...byTime.keys()])].sort((a, b) => a - b)
       : (timeline.length ? timeline : [...byTime.keys()].sort((a, b) => a - b));
     currentDisplayTimes = displayTimes;
+    if (opts.isAStock && timeline.length && !dayRanges) {
+      auctionBoundary = {
+        end: parseBeijingDateTimeToChartSeconds(`${date} 09:25`),
+        open: parseBeijingDateTimeToChartSeconds(`${date} 09:30`)
+      };
+    }
     lastDisplayCount = displayTimes.length;
     const averageByTime = new Map();
     for (const it of arr) {

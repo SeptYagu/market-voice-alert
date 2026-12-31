@@ -30,7 +30,6 @@ import {
   ChartRowManager,
   createChartState,
   rememberRange,
-  applyKlineDataToChart,
   formatKlineStatus,
   formatIntradayStatus
 } from './controllers/chartRowController.js';
@@ -1555,18 +1554,8 @@ function _onKlineUpdated(code, period, data) {
   // Phase 8: SWR revalidate 之后 同步更新展开的 chart (涵盖监控、涨停、10日强势股)
   for (const mgr of [monitorChartMgr, limitUpChartMgr, momentumChartMgr]) {
     const inst = mgr.getInst(code);
-    if (inst && inst.klineData && inst.period === period && mgr.isExpanded(code)) {
-      inst.klineData = data;
-      const ctl = mgr.klineCtlMap.get(code);
-      if (ctl) {
-        applyKlineDataToChart(ctl, inst, data);
-        // The refreshed bars end where the server's do; re-apply the live
-        // quote so today's bar does not vanish until the next quote tick.
-        const quote = typeof mgr.getQuote === 'function' ? mgr.getQuote(code) : null;
-        if (quote && Number(quote.price) > 0) mgr.applyLiveTick(code, quote);
-        else mgr.checkKlineGap(code, inst);
-        mgr.updateKlineStatus(code);
-      }
+    if (inst?.klineData && !inst.loading && inst.period === period && mgr.isExpanded(code)) {
+      mgr.applyKlineSnapshot(code, inst, data);
     }
   }
 }

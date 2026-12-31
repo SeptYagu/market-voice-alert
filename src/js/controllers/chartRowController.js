@@ -355,6 +355,7 @@ export class ChartRowManager {
           ? date => strategy.getIntradaySessionRanges(undefined, code, date) : undefined,
         theme: this.getTheme(),
         height: this.intradayHeight,
+        isAStock: A_SHARE_RE.test(code),
         isFuture: isFutureCode(code)
       });
       this.intradayCtlMap.set(code, ctl);
@@ -419,6 +420,22 @@ export class ChartRowManager {
     rememberRange(inst, this.klineCtlMap.get(code), '_visibleRange');
   }
 
+  // 先合并报价再一次性绘制，避免后台重验用只到昨日的历史数据把视口退回昨日。
+  applyKlineSnapshot(code, inst, data, now = new Date()) {
+    const quote = this.getQuote?.(code);
+    let items = data.items;
+    if (quote && Number(quote.price) > 0) {
+      const dated = quote.tradingDay || quote.date || quote.quoteDate
+        ? quote : { ...quote, date: resolveLiveFallbackDate(code, inst, this.getTradingDates()) };
+      items = applyLiveQuoteToKline(items, dated, inst.period, code, now);
+    }
+    inst.klineData = items === data.items ? data : { ...data, items };
+    this.checkKlineGap(code, inst);
+    const ctl = this.klineCtlMap.get(code);
+    if (ctl) applyKlineDataToChart(ctl, inst, inst.klineData);
+    this.updateKlineStatus(code);
+  }
+
   async loadKline(code, { force = false, now = new Date(), reloadIntraday = true } = {}) {
     const inst = this.getInst(code);
     if (!inst) return;
@@ -453,30 +470,12 @@ export class ChartRowManager {
       if (!isCurrentTask()) return;
       if (!data) throw new Error('未能获取 K 线数据');
       if (!data.items.length) throw new Error('K 线数据为空');
-      inst.klineData = data;
       const initializeIntraday = this.hasIntraday && !inst.selectedTradeDate && !inst.intradayData && !inst.intradayLoading;
       if ((reloadIntraday || initializeIntraday) && this.hasIntraday && !inst.selectedTradeDate) {
-        inst.selectedTradeDate = this.resolveTradeDate(code, inst.klineData);
-      }
-      if (typeof this.getQuote === 'function') {
-        const q = this.getQuote(code);
-        if (q && Number(q.price) > 0) {
-          const fallbackDate = resolveLiveFallbackDate(code, inst, this.getTradingDates());
-          const targetDate = q.tradingDay || q.date || q.quoteDate || fallbackDate;
-          const quoteForKline = (q.tradingDay || q.quoteDate || q.date) ? q : { ...q, date: targetDate };
-          const merged = applyLiveQuoteToKline(inst.klineData.items, quoteForKline, inst.period, code, now);
-          if (merged !== inst.klineData.items) {
-            inst.klineData = { ...inst.klineData, items: merged };
-          }
-        }
+        inst.selectedTradeDate = this.resolveTradeDate(code, data);
       }
       inst.loading = false;
-      this.checkKlineGap(code, inst);
-      const ctl = this.klineCtlMap.get(code);
-      if (ctl) {
-        applyKlineDataToChart(ctl, inst, inst.klineData);
-      }
-      this.updateKlineStatus(code);
+      this.applyKlineSnapshot(code, inst, data, now);
       if ((reloadIntraday || initializeIntraday) && this.hasIntraday) {
         this.loadIntraday(code, inst.selectedTradeDate);
       }

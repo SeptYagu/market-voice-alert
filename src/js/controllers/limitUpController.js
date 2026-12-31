@@ -240,24 +240,36 @@ export function createLimitUpController(appContext) {
       if (!patchLimitUpQuoteCells()) {
         rerenderLimitUpPage();
       }
-      if (isLimitUpDateToday(date)) {
-        enrichLimitUpItemsWithQuotes(rawItems, controller.signal)
-          .then((quoteEnriched) => {
+      if (rawItems.length && isLimitUpDateToday(date)) {
+        fetchQuotes(rawItems.map(item => item.code), { signal: controller.signal })
+          .then(({ quotes }) => {
             const currentLu = getLimitUpState();
-            if (!listScope.isCurrent(token) || requestSeq !== currentLu.requestSeq || currentLu.selectedDate !== date) return;
-            const quoteMap = new Map(quoteEnriched.map((it) => [it.code, it]));
+            if (!listScope.isCurrent(token) || requestSeq !== currentLu.requestSeq ||
+                currentLu.selectedDate !== date || !isLimitUpDateToday(date)) return;
+            const quoteMap = new Map(quotes.map(q => [q.code, q]));
+            const shared = getState().quotes;
+            const day = date.replaceAll('-', '');
             currentLu.items = currentLu.items.map((it) => {
-              const q = quoteMap.get(it.code);
-              return q ? {
+              let q = quoteMap.get(it.code);
+              if (!q || q.stale || !(q.price > 0) || (q.quoteDate && q.quoteDate !== day)) return it;
+              // 收盘后共享轮询已暂停。保留看板本次取得的带交易日期的完整报价，
+              // 让先开图、后开图及 K 线后台重验都能使用同一份开高低收和量。
+              if (q.quoteDate === day) {
+                const latest = shared.get(it.code);
+                if (latest?.updateTime > q.updateTime) q = latest;
+                else shared.set(it.code, q);
+                if (currentLu.expandedCodes.has(it.code)) limitUpChartMgr.applyLiveTick(it.code, q);
+              }
+              return {
                 ...it,
                 price: q.price,
-                change: q.change,
-                changePercent: q.changePercent,
-                amount: q.amount,
-                open: q.open,
-                openChangePercent: q.openChangePercent,
-                volumeRatio: q.volumeRatio
-              } : it;
+                change: Number.isFinite(q.change) ? q.change : it.change,
+                changePercent: Number.isFinite(q.changePercent) ? q.changePercent : it.changePercent,
+                amount: q.amount > 0 ? q.amount : it.amount,
+                open: q.open > 0 ? q.open : it.open,
+                openChangePercent: Number.isFinite(q.openChangePercent) ? q.openChangePercent : it.openChangePercent,
+                volumeRatio: q.volumeRatio ?? it.volumeRatio
+              };
             });
             currentLu.groups = buildLimitUpGroupsForState(currentLu);
             if (!patchLimitUpQuoteCells()) {
@@ -284,33 +296,6 @@ export function createLimitUpController(appContext) {
     }
   }
 
-
-  async function enrichLimitUpItemsWithQuotes(items, signal) {
-    if (!Array.isArray(items) || !items.length) return [];
-    try {
-      const { quotes } = await fetchQuotes(items.map((it) => it.code), { signal });
-      const quoteMap = new Map(quotes.map((q) => [q.code, q]));
-      return items.map((it) => {
-        const q = quoteMap.get(it.code);
-        if (!q) return it;
-        return {
-          ...it,
-          price: Number.isFinite(Number(q.price)) && Number(q.price) > 0 ? Number(q.price) : it.price,
-          change: Number.isFinite(Number(q.change)) ? Number(q.change) : it.change,
-          changePercent: Number.isFinite(Number(q.changePercent)) ? Number(q.changePercent) : it.changePercent,
-          prevClose: Number.isFinite(Number(q.prevClose)) ? Number(q.prevClose) : it.prevClose,
-          open: Number.isFinite(Number(q.open)) && Number(q.open) > 0 ? Number(q.open) : it.open,
-          openChangePercent: Number.isFinite(Number(q.openChangePercent)) ? Number(q.openChangePercent) : it.openChangePercent,
-          volumeRatio: q.volumeRatio !== null && q.volumeRatio !== undefined && Number.isFinite(Number(q.volumeRatio))
-            ? Number(q.volumeRatio) : it.volumeRatio,
-          amount: Number.isFinite(Number(q.amount)) && Number(q.amount) > 0 ? Number(q.amount) : it.amount
-        };
-      });
-    } catch (e) {
-      if (e && e.name === 'AbortError') throw e;
-      return items;
-    }
-  }
 
   function kickoffLimitUpMetadataFetch(items, date, requestSeq = getLimitUpState().requestSeq, signal) {
     if (!Array.isArray(items) || !items.length) return;
