@@ -4,6 +4,7 @@ import {
   sortByLimitCount,
   buildLimitUpGroups,
   mergeLiveTicks,
+  pickLimitUpQuote,
   isLimitUpName,
   getLimitUpGroupLabel,
   isLimitUpBroken,
@@ -142,6 +143,22 @@ QUnit.module('limitUp.buildLimitUpGroups', () => {
 });
 
 QUnit.module('limitUp.mergeLiveTicks', () => {
+  QUnit.test('看板与自选响应交错时，保留较新且有效的报价', t => {
+    const board = { code: 'sh600850', price: 18.65, quoteDate: '20261231', updateTime: '20261231151857' };
+    const items = [item({ ...board, liveQuote: board })];
+    for (const other of [
+      { price: 16.95, quoteDate: '20261230', updateTime: '20261230150000' },
+      { price: 17.9, quoteDate: '20261231', updateTime: '20261231151950', stale: true },
+      { price: 17.9, updateTime: '' }
+    ]) {
+      t.strictEqual(pickLimitUpQuote(board, other), board);
+      t.strictEqual(mergeLiveTicks(items, { sh600850: other }), items);
+    }
+    const newer = { ...board, price: 18.62, updateTime: '20261231151959' };
+    const changed = mergeLiveTicks(items, { sh600850: newer })[0];
+    t.strictEqual(changed.liveQuote, newer);
+    t.equal(changed.price, newer.price);
+  });
   QUnit.test('patches price/change/changePercent from live quote', (t) => {
     const items = [item({ code: 'sh600519', price: 100, change: 0, changePercent: 10 })];
     const live = new Map([['sh600519', { code: 'sh600519', price: 105, change: 5, changePercent: 10.5 }]]);

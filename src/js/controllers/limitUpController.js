@@ -6,7 +6,7 @@ import {
   fetchLimitUpMetadataBatch,
   clearLimitUpMetadataCache
 } from '../limitUpApi.js';
-import { buildLimitUpGroups, mergeLiveTicks, sortLimitUpGroupItems } from '../limitUp.js';
+import { buildLimitUpGroups, mergeLiveTicks, pickLimitUpQuote, sortLimitUpGroupItems } from '../limitUp.js';
 import { renderLimitUpPage, getLimitUpViewGroups, patchLimitUpRows, patchLimitUpStatus } from '../limitUpView.js';
 export { limitUpRowsMatchDom } from '../limitUpView.js';
 import {
@@ -99,6 +99,12 @@ export function createLimitUpController(appContext) {
 
   function isLimitUpDateToday(date = getLimitUpState().selectedDate) {
     return date === getBeijingDate();
+  }
+
+  function getChartQuote(code) {
+    const shared = getState().quotes.get(code);
+    const item = getLimitUpState().items.find(row => row.code === code);
+    return pickLimitUpQuote(item?.liveQuote, shared);
   }
 
   function updateLimitUpStatusBar() {
@@ -255,13 +261,12 @@ export function createLimitUpController(appContext) {
               // 收盘后共享轮询已暂停。保留看板本次取得的带交易日期的完整报价，
               // 让先开图、后开图及 K 线后台重验都能使用同一份开高低收和量。
               if (q.quoteDate === day) {
-                const latest = shared.get(it.code);
-                if (latest?.updateTime > q.updateTime) q = latest;
-                else shared.set(it.code, q);
+                q = pickLimitUpQuote(q, shared.get(it.code));
                 if (currentLu.expandedCodes.has(it.code)) limitUpChartMgr.applyLiveTick(it.code, q);
               }
               return {
                 ...it,
+                liveQuote: q.quoteDate === day ? q : undefined,
                 price: q.price,
                 change: Number.isFinite(q.change) ? q.change : it.change,
                 changePercent: Number.isFinite(q.changePercent) ? q.changePercent : it.changePercent,
@@ -597,6 +602,7 @@ export function createLimitUpController(appContext) {
 
   return {
     setRootEl: (el) => { limitUpRootEl = el; },
+    getChartQuote,
     getRootEl: () => limitUpRootEl,
     render: rerenderLimitUpPage,
     fetch: limitUpFetch,

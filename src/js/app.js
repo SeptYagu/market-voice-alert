@@ -425,7 +425,7 @@ export const limitUpChartMgr = new ChartRowManager({
   getTheme: getCurrentTheme,
   getTradingDates: () => state.tradingDates || [],
   getChartInstances: () => state.limitUp.chartInstances,
-  getQuote: (code) => state.quotes.get(code),
+  getQuote: (code) => limitUpCtrl.getChartQuote(code),
   isExpanded: (code) => state.limitUp.expandedCodes.has(code),
   resolveTradeDate: (code, data) => resolveInitialTradeDate(code, data),
   isLatestKlineDate: (inst, date) => isLatestKlineDate(inst, date),
@@ -1360,7 +1360,7 @@ export function updateChartLastTickMulti() {
   // 涨停页 (Phase 8: 多 chart)
   if (state.limitUp.expandedCodes.size) {
     for (const code of state.limitUp.expandedCodes) {
-      const q = state.quotes.get(code);
+      const q = limitUpCtrl.getChartQuote(code);
       if (!q) continue;
       const livePrice = Number(q.price);
       if (!Number.isFinite(livePrice) || livePrice <= 0) continue;

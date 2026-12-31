@@ -209,13 +209,21 @@ function _lookupLive(liveQuotes, code) {
   return liveQuotes[code] || null;
 }
 
+// 看板补取与自选刷新独立完成。后返回的旧行情或失败标记不能覆盖更新的看板报价。
+export function pickLimitUpQuote(board, shared) {
+  if (!board) return shared;
+  if (!shared || shared.stale || !Number.isFinite(shared.price) || shared.price <= 0 ||
+      shared.quoteDate !== board.quoteDate || !shared.updateTime) return board;
+  return shared.updateTime > board.updateTime ? shared : board;
+}
+
 export function mergeLiveTicks(items, liveQuotes) {
   if (!Array.isArray(items) || !items.length) return items;
   let changed = false;
   const out = items.map((it) => {
     if (!it || !it.code) return it;
-    const live = _lookupLive(liveQuotes, it.code);
-    if (!live) return it;
+      const live = pickLimitUpQuote(it.liveQuote, _lookupLive(liveQuotes, it.code));
+      if (!live || live.stale || live === it.liveQuote) return it;
     const newPrice = Number(live.price);
     if (!Number.isFinite(newPrice) || newPrice <= 0) return it;
     const newChange = Number(live.change);
@@ -223,6 +231,7 @@ export function mergeLiveTicks(items, liveQuotes) {
     changed = true;
     return {
       ...it,
+        ...(it.liveQuote ? { liveQuote: live } : {}),
       price: newPrice,
       change: Number.isFinite(newChange) ? newChange : it.change,
       changePercent: Number.isFinite(newPct) ? newPct : it.changePercent

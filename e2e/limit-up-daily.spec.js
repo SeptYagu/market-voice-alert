@@ -59,7 +59,14 @@ for (const order of ['报价先到', '报价后到', '过期报价']) {
     await page.goto('/#/limit-up');
     const row = page.locator('tr[data-code="sh600850"]');
     if (order !== '报价后到') await received;
-    if (order === '报价先到') await expect(row).toContainText('18.63');
+    if (order === '报价先到') {
+      await expect(row).toContainText('18.63');
+      // 另一条自选请求迟到，不能把看板末柱退回昨天。
+      await page.evaluate(async code => {
+        const { state } = (await import('/src/js/app.js'))._internal();
+        state.quotes.set(code, { code, price: 16.95, quoteDate: '20261230', updateTime: '20261230150000' });
+      }, code);
+    }
     await row.locator('.chart-trigger').click();
     const status = page.locator('#lu-chart-status-sh600850');
     const legend = page.locator('.kline-crosshair-detail .legend-line-main');
