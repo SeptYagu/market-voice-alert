@@ -27,7 +27,10 @@ export function createCachedAuctionLoader({ fetch, observe, has, onChange = () =
     }
     if (running) return running;
     const signal = controller.signal;
-    const retryPeriod = day !== getBeijingDate(now) || minute >= 15*60+20 ? 1 : 0;
+    // The first 09:30 point can enter the existing cache only after the
+    // pre-open 09:26 check. Give unresolved date pairs one opening-boundary
+    // retry at 09:31, then the existing one at 15:20. No per-tick polling.
+    const retryPeriod = day !== getBeijingDate(now) || minute >= 15*60+20 ? 2 : minute >= 9*60+31 ? 1 : 0;
     const tasks = [];
     let count = 0;
     for (const code of new Set(codes)) {

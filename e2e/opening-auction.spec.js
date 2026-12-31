@@ -33,3 +33,36 @@ test('opening auction ratios automatically reuse cache, never substitute quote v
   await expect(cell('sh600519')).toHaveText('3.50');
   await expect(cell('sz000858')).toHaveText('—');
 });
+
+test('opening reference auto-fills at the 09:31 bounded retry when the first minute was not cached at 09:26',async({page})=>{
+  await stubWebSpeech(page);await stubNotification(page);await setupApiMocks(page);
+  await page.clock.install({time:new Date('2027-01-04T01:26:00Z')});
+  await page.addInitScript(()=>localStorage.setItem('stock_watch_list',JSON.stringify(['sh600519'])));
+  const dates=['2026-12-30','2026-12-31','2027-01-04','2027-01-05'];
+  await page.route('**/api/cache/calendar/trade-dates**',route=>route.fulfill({json:{ok:true,data:{dates,cachedOpeningReference:true}}}));
+  const requests=[];let arrived=false;
+  await page.route('**/api/cache/intraday**',route=>{
+    const p=new URL(route.request().url()).searchParams;
+    if(p.get('cachedOpeningReference')!=='1')return route.fallback();
+    const code=p.get('auctionCode'),date=p.get('auctionDate');
+    requests.push(date);
+    const available=date===dates[1]||arrived;
+    return route.fulfill({json:{ok:true,source:'cache',data:{code,source:available?'tencent-5day':'none',
+      items:available?[{time:Date.parse(date+'T09:30:00Z')/1000,volume:date===dates[2]?250:100}]:[]}}});
+  });
+  await page.goto('/');
+  const cell=page.locator('tr[data-code="sh600519"] [data-field="volume"]');
+  await expect.poll(()=>requests.length).toBe(2);
+  await expect(cell).toHaveText('—');
+  arrived=true;
+  await page.clock.fastForward(4*60*1000);
+  await expect(cell).toHaveText('—');
+  expect(requests.sort()).toEqual([dates[1],dates[2]].sort());
+  await page.clock.fastForward(61*1000);
+  await expect(cell).toHaveText('≈2.50');
+  await expect(cell).toHaveAttribute('title',/2027-01-04.*2026-12-31/);
+  expect(requests.sort()).toEqual([dates[1],dates[2],dates[2]].sort());
+  await page.clock.fastForward(60*1000);
+  await expect(cell).toHaveText('≈2.50');
+  expect(requests.length).toBe(3);
+});

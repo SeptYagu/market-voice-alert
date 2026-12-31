@@ -76,6 +76,34 @@ QUnit.module('Opening-call ratios from licensed files or existing Tencent cache'
     clock=new Date('2025-01-02T07:20:00Z');await miss.check([code],current,DAYS,true);await miss.check([code],current,DAYS,true);t.equal(misses,4);
     loader.stop();miss.stop();
   });
+  QUnit.test('opening cache arrives after a 09:26 miss; bounded 09:31 refresh resolves ratio across New Year holiday',async t=>{
+    const dates=['2026-12-30','2026-12-31','2027-01-04','2027-01-05'];
+    const day=dates[2], previous=dates[1], calls=[];
+    let clock=new Date('2027-01-04T01:26:00Z'), arrived=false;
+    const book=createViewedTencentAuctionBook();
+    const loader=createCachedAuctionLoader({clock:()=>clock,has:book.has,observe:book.observe,fetch:async(c,d)=>{
+      calls.push(d);
+      return d===previous?points(d,100,'tencent-5day',c):arrived?points(d,250,'tencent-minute',c):null;
+    }});
+    await loader.check([code],day,dates,true);
+    t.deepEqual(calls,[day,previous]);t.strictEqual(book.lookupFor(day,dates,true)(code),null);
+    arrived=true;clock=new Date('2027-01-04T01:30:00Z');
+    await loader.check([code],day,dates,true);
+    t.equal(calls.length,2,'do not repeatedly reread before the opening-boundary retry');
+    clock=new Date('2027-01-04T01:31:00Z');
+    await loader.check([code],day,dates,true);
+    t.deepEqual(calls,[day,previous,day],'only the missing day is retried');
+    t.equal(openingRatioDisplay(book.lookupFor(day,dates,true)(code)).text,'≈2.50');
+    clock=new Date('2027-01-04T07:20:00Z');
+    await loader.check([code],day,dates,true);t.equal(calls.length,3,'resolved data is never reread at late retry');
+    loader.stop();
+    let misses=0;const miss=createCachedAuctionLoader({clock:()=>clock,has:()=>false,observe:()=>false,fetch:async()=>{misses++;return null;}});
+    for(const [time,expected] of [['01:26:00',2],['01:30:00',2],['01:31:00',4],['02:30:00',4],['07:20:00',6],['08:00:00',6]]){
+      clock=new Date('2027-01-04T'+time+'Z'); await miss.check([code],day,dates,true);await miss.check([code],day,dates,true);
+      t.equal(misses,expected,'bounded unresolved attempts at '+time);
+    }
+    miss.stop();
+  });
   QUnit.test('selected private folder automatically reads today and explicit prior only',async t=>{
     const book=createOpeningAuctionBook(), opened=[];
     const docs=new Map([[current+'.json',privateDoc(current,prior,250)],[prior+'.json',privateDoc(prior,DAYS[0],100)]]);
