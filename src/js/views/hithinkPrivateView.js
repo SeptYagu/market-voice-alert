@@ -55,45 +55,74 @@ function timeLabel(value){
   return Number.isFinite(d.getTime())?new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'medium',timeStyle:'medium'}).format(d):'未提供有效时间';
 }
 function showResult(container,result,cached){
-  let rendered=0,total=0,compacted=false;
-  const parts=[el('p',{class:'muted'},'数据来源：'+SOURCE+' · 请求接收时间（北京时间）：'+timeLabel(result.receivedAt)+
-    (cached?' · 来自服务缓存':'')+'。请求接收时间不是逐证券源行情时刻。')];
+  const source=el('p',{class:'muted'},'数据来源：'+SOURCE+' · 请求接收时间（北京时间）：'+timeLabel(result.receivedAt)+
+    (cached?' · 来自服务缓存':'')+'。请求接收时间不是逐证券源行情时刻。');
+  if(result.data===null||result.data===undefined){
+    container.replaceChildren(source,el('p',{},'本次没有可显示的数据，不能据此认定为零。'));return;
+  }
+  const groups=[];let total=0;
   const heading=name=>el('h3',{},name||'数据记录');
-  function table(name,rows){
-    total+=rows.length;
-    const count=Math.min(rows.length,Math.max(0,LIMIT-rendered));
-    if(!count){if(!rows.length&&rendered<LIMIT)parts.push(heading(name),el('p',{},'本次返回无记录。'));return;}
-    const shown=rows.slice(0,count),keys=new Set();
+  function collect(name,rows,emptyText='本次返回无记录。'){
+    groups.push({name,rows,offset:total,emptyText});total+=rows.length;
+  }
+  function visit(name,value,depth){
+    if(Array.isArray(value)){collect(name,value);return;}
+    if(!value||typeof value!=='object'||depth>=3){collect(name,[{'值':value}]);return;}
+    const entries=Object.entries(value);
+    const scalar=entries.filter(([,v])=>v===null||typeof v!=='object');
+    if(scalar.length)collect(name||'返回字段',scalar.map(([k,v])=>({'字段':k,'值':v})));
+    for(const [k,v] of entries)if(v&&typeof v==='object')visit(name?name+' / '+k:k,v,depth+1);
+    if(!entries.length)collect(name,[],'本次返回空对象。');
+  }
+  visit('',result.data,0);
+  function table(name,shown){
+    const keys=new Set();
     for(const row of shown){
       if(row&&typeof row==='object'&&!Array.isArray(row)){for(const key of Object.keys(row))keys.add(key);}
       else keys.add('值');
     }
     const columns=[...keys].slice(0,32);
-    if(keys.size>columns.length)compacted=true;
     const body=el('tbody',{});
     for(const row of shown)body.append(el('tr',{},...columns.map(key=>{
       const v=row&&typeof row==='object'&&!Array.isArray(row)?row[key]:key==='值'?row:undefined;
-      if(typeof v==='string'&&v.length>450||v&&typeof v==='object')compacted=true;
       return el('td',{},compact(v));
     })));
-    rendered+=count;
-    parts.push(heading(name),el('div',{class:'table-wrap'},el('table',{'aria-label':name||'数据记录'},
-      el('thead',{},el('tr',{},...columns.map(k=>el('th',{scope:'col'},k)))),body)));
+    return el('div',{class:'table-wrap'},el('table',{'aria-label':name||'数据记录'},
+      el('thead',{},el('tr',{},...columns.map(k=>el('th',{scope:'col'},k)))),body));
   }
-  function visit(name,value,depth){
-    if(Array.isArray(value)){table(name,value);return;}
-    if(!value||typeof value!=='object'||depth>=3){table(name,[{'值':value}]);return;}
-    const entries=Object.entries(value);
-    const scalar=entries.filter(([,v])=>v===null||typeof v!=='object');
-    if(scalar.length)table(name||'返回字段',scalar.map(([k,v])=>({'字段':k,'值':v})));
-    for(const [k,v] of entries)if(v&&typeof v==='object')visit(name?name+' / '+k:k,v,depth+1);
-    if(!entries.length&&rendered<LIMIT)parts.push(heading(name),el('p',{},'本次返回空对象。'));
+  let page=0;
+  const pages=Math.max(1,Math.ceil(total/LIMIT));
+  const pageContent=el('div',{id:'ths-result-page'});
+  const position=el('span',{role:'status','aria-live':'polite',id:'ths-result-position'});
+  const previous=el('button',{type:'button','aria-label':'上一页',on:{click:()=>{if(page>0){page--;renderPage();}}}},'上一页');
+  const next=el('button',{type:'button','aria-label':'下一页',on:{click:()=>{if(page+1<pages){page++;renderPage();}}}},'下一页');
+  function renderPage(){
+    const start=page*LIMIT,end=Math.min(start+LIMIT,total);
+    const parts=[];
+    for(const group of groups){
+      const {name,rows,offset,emptyText}=group;
+      if(!rows.length){if(page===0)parts.push(heading(name),el('p',{},emptyText));continue;}
+      const from=Math.max(0,start-offset),to=Math.min(rows.length,end-offset);
+      if(from<to)parts.push(heading(name),table(name,rows.slice(from,to)));
+    }
+    pageContent.replaceChildren(...parts);
+    position.textContent='本次返回 '+total+' 行 · '+(total?start+1:0)+'–'+end+' · 第 '+(page+1)+'/'+pages+' 页（每页最多200行）';
+    previous.disabled=page===0;next.disabled=page+1>=pages;
   }
-  if(result.data===null||result.data===undefined)parts.push(el('p',{},'本次没有可显示的数据，不能据此认定为零。'));
-  else visit('',result.data,0);
-  if(total>LIMIT||compacted)parts.push(el('p',{role:'status'},'本页预览 '+rendered+'/'+total+
-    ' 行（最多200行），复杂字段以摘要展示。请缩小查询条件；不会自动拉取后续分页。'));
-  container.replaceChildren(...parts);
+  renderPage();
+  // Keep the table bounded. Full data is generated only on explicit request,
+  // and inserted as text instead of interpreting provider strings as HTML.
+  const full=el('div',{id:'ths-result-full',class:'table-wrap',hidden:true});
+  const toggle=el('button',{type:'button','aria-controls':full.id,'aria-expanded':'false',on:{click:()=>{
+    if(full.hidden){
+      full.replaceChildren(el('pre',{},JSON.stringify(result.data,null,2)));
+      full.hidden=false;toggle.textContent='收起完整返回数据';toggle.setAttribute('aria-expanded','true');
+    }else{
+      full.hidden=true;full.replaceChildren();toggle.textContent='查看完整返回数据';toggle.setAttribute('aria-expanded','false');
+    }
+  }}},'查看完整返回数据');
+  container.replaceChildren(source,el('p',{class:'muted'},'表格中的复杂字段以摘要展示，可查看本次完整返回数据。翻页仅使用已有记录，不会请求供应商后续分页。'),
+    el('div',{class:'toolbar-controls'},previous,position,next,toggle),pageContent,full);
 }
 function literal(p){
   if(p.default===undefined||p.default===null)return '';

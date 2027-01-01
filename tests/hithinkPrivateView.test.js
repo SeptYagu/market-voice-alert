@@ -65,6 +65,43 @@ QUnit.module('同花顺按需页面',hooks=>{
     assert.ok(root.textContent.includes('最多200行'));
     assert.ok(root.textContent.includes('同花顺金融数据 API'));
     assert.ok(root.textContent.includes('来自服务缓存'));
+    const next=root.querySelector('[aria-label="下一页"]'),previous=root.querySelector('[aria-label="上一页"]');
+    assert.true(previous.disabled);assert.false(next.disabled);
+    next.click();
+    const rows=root.querySelectorAll('#ths-private-results tbody tr');
+    assert.strictEqual(rows.length,40);assert.strictEqual(rows[0].lastChild.textContent,'200');
+    assert.strictEqual(rows[39].lastChild.textContent,'239');assert.true(next.disabled);
+    assert.true(root.querySelector('#ths-result-position').textContent.includes('第 2/2 页'));
+    previous.click();
+    assert.strictEqual(root.querySelectorAll('#ths-private-results tbody tr').length,200);
+    assert.strictEqual(calls.length,2,'local pagination never repeats API call');
+  });
+  QUnit.test('401 records across returned groups paginate to the last row; full original fields are lazy safe text',async assert=>{
+    let queries=0;
+    const long='原始长文本'.repeat(1000)+'末尾<svg onload=alert(1)>';
+    const extra=Object.fromEntries(Array.from({length:35},(_,i)=>['field'+i,'v'+i]));
+    const returned={first:Array.from({length:201},(_,i)=>({seq:i})),second:Array.from({length:200},(_,i)=>({seq:201+i,
+      ...(i===199?{...extra,detail:{nested:[1,{full:long}]}}:{})}))};
+    view=renderHithinkPrivateView({root,api:{status:async()=>({enabled:true}),catalog:async()=>({endpoints:entries}),
+      query:async()=>{queries++;return {ok:true,result:{data:returned}};}}});
+    await view.ready;
+    root.querySelector('[name=thscodes]').value='600519.SH';
+    root.querySelector('#ths-private-query-form').dispatchEvent(event());await settle();
+    const next=root.querySelector('[aria-label="下一页"]'),prev=root.querySelector('[aria-label="上一页"]');
+    const rows=()=>root.querySelectorAll('#ths-result-page tbody tr');
+    assert.strictEqual(rows().length,200);
+    next.click();assert.strictEqual(rows().length,200);assert.strictEqual(rows()[0].firstChild.textContent,'200');
+    next.click();assert.strictEqual(rows().length,1);assert.strictEqual(rows()[0].firstChild.textContent,'400');
+    assert.true(next.disabled);assert.true(root.querySelector('#ths-result-position').textContent.includes('第 3/3 页'));
+    assert.false(root.querySelector('#ths-result-page').textContent.includes('v34'),'table remains bounded to 32 columns');
+    assert.strictEqual(root.querySelector('#ths-result-full pre'),null,'complete view is lazy');
+    const toggle=root.querySelector('[aria-controls="ths-result-full"]');toggle.click();
+    const full=root.querySelector('#ths-result-full pre');
+    assert.deepEqual(JSON.parse(full.textContent),returned,'all original rows, columns and long nested strings remain available');
+    assert.ok(full.textContent.includes(long));assert.strictEqual(full.querySelector('svg'),null);
+    assert.strictEqual(toggle.getAttribute('aria-expanded'),'true');toggle.click();
+    assert.strictEqual(root.querySelector('#ths-result-full pre'),null);
+    prev.click();assert.strictEqual(rows().length,200);assert.strictEqual(queries,1,'complete view and pages do not query again');
   });
   QUnit.test('switching endpoint and leaving page discard stale result; no automatic data request',async assert=>{
     const pending=deferred();let calls=0;

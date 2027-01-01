@@ -110,3 +110,45 @@ test('existing closed limit-up board consumes equivalent THS fields and separate
   await expect(row.locator('[data-field="reason"]')).toHaveText('旧龙虎上榜原因');await expect(row.locator('[data-field="reason"]')).toHaveAttribute('title','旧解释');
   expect(queries).toBe(2);
 });
+
+test('ordinary visitor can browse all returned historical rows and full fields locally without extra provider requests',async({page})=>{
+  await stubWebSpeech(page);await stubNotification(page);await setupApiMocks(page);
+  const path='/api/a-share/prices/historical';
+  const returned={timestamp:Date.parse('2027-01-04T08:10:00Z'),item:Array.from({length:401},(_,i)=>({
+    date_ms:Date.parse('2024-01-01T00:00:00Z')+i*86400000,open_price:i+90,high_price:i+105,
+    low_price:i+85,close_price:i+100,volume:1000,turnover:100000,
+    ...(i===400?{extra_field:'原始末行<svg onload=alert(1)>',complex:{nested:[1,2,3]}}:{})
+  }))};
+  let queries=0;
+  await page.route('**/api/hithink/**',r=>{
+    const p=new URL(r.request().url()).pathname;
+    if(p.endsWith('/status'))return r.fulfill({json:{enabled:true}});
+    if(p.endsWith('/catalog'))return r.fulfill({json:{ok:true,endpoints:listHithinkContracts()}});
+    if(p.endsWith('/query')){
+      queries++;expect(r.request().postDataJSON().endpoint).toBe(path);
+      return r.fulfill({json:{ok:true,result:{provider:THS_SOURCE,endpoint:path,receivedAt:returned.timestamp,data:returned}}});
+    }
+    return r.fulfill({json:{ok:true,result:{state:'outside-window',items:[]}}});
+  });
+  await page.goto('/#/hithink');
+  await expect(page.locator('#ths-private-status')).toContainText('113 个按需接口');
+  await page.locator('button[data-endpoint="'+path+'"]').click();
+  await page.locator('#ths-private-params input[name="thscode"]').fill('600519.SH');
+  await page.locator('#ths-private-params input[name="start"]').fill('1704067200000');
+  await page.locator('#ths-private-params input[name="end"]').fill('1747641600000');
+  await page.locator('#ths-private-query').click();
+  const rows=page.locator('#ths-result-page tbody tr');
+  await expect(rows).toHaveCount(200);
+  const next=page.getByRole('button',{name:'下一页',exact:true});
+  await next.click();await expect(rows).toHaveCount(200);
+  await next.click();await expect(rows).toHaveCount(2);
+  await expect(next).toBeDisabled();
+  await expect(page.locator('#ths-result-position')).toContainText('第 3/3 页');
+  await expect(rows.last()).toContainText('500');
+  await page.getByRole('button',{name:'查看完整返回数据',exact:true}).click();
+  const full=page.locator('#ths-result-full pre');
+  await expect(full).toContainText('原始末行<svg onload=alert(1)>');
+  expect(JSON.parse(await full.textContent())).toEqual(returned);
+  await expect(full.locator('svg')).toHaveCount(0);
+  expect(queries).toBe(1);
+});
