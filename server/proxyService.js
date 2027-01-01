@@ -94,11 +94,16 @@ export async function handleProxyRequest(req, res) {
 
     const headers = {
       'access-control-allow-origin': '*',
-      'x-content-type-options': 'nosniff'
+      'x-content-type-options': 'nosniff',
+      'content-security-policy': "sandbox; default-src 'none'"
     };
     for (const name of FORWARDED_RESPONSE_HEADERS) {
       const value = upstream.headers.get(name);
       if (value) headers[name] = value;
+    }
+    if (/^(?:text\/html|application\/xhtml\+xml|image\/svg\+xml|text\/(?:javascript|xml)|application\/(?:javascript|ecmascript|xml|x-javascript))(?:;|$)/i.test(headers['content-type'] || '')) {
+      const charset = /;\s*charset=[a-zA-Z0-9_-]+/i.exec(headers['content-type'])?.[0] || '';
+      headers['content-type'] = 'text/plain'+charset;
     }
     let body = null;
     if (req.method !== 'HEAD') {

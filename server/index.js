@@ -19,6 +19,7 @@ import { getCachedFuturesQuotes } from './futures/futuresQuoteService.js';
 import { getCachedFuturesKline, getCachedFuturesIntraday } from './futures/futuresKlineService.js';
 import { getFuturesSession } from './futures/futuresSessionService.js';
 import { PRODUCT_MAP } from './futures/contractCatalog.js';
+import { createHithinkPrivateService } from './hithink/privateService.js';
 import { DEFAULT_PORT, errorEnvelope, jsonResponse, okEnvelope } from './utils.js';
 
 const distRoot = fileURLToPath(new URL('../dist/', import.meta.url));
@@ -406,8 +407,19 @@ async function handleAppRequest(req, res) {
   await sendStaticFile(req, res, filePath, { fallbackToIndex: !extname(filePath) });
 }
 
-export function createAppServer() {
+export function createAppServer({privateHithink=createHithinkPrivateService({calendarLoader:()=>getCachedTradeCalendar({})})}={}) {
   return http.createServer((req, res) => {
+    // Private route is never observed by the public diagnostics or generic
+    // proxy, even when unconfigured, rejected, or a provider operation fails.
+    if (typeof req.url==='string'&&req.url.startsWith('/api/hithink/')) {
+      privateHithink.handle(req,res).catch(()=>{
+        if(!res.headersSent&&!res.destroyed) {
+          res.writeHead(500,{'content-type':'application/json','cache-control':'private, no-store'});
+          res.end(JSON.stringify({ok:false,error:'private operation failed'}));
+        }
+      });
+      return;
+    }
     observeDiagnosticRequest(req, res);
     handleAppRequest(req, res).catch((err) => {
       if (res && !res.headersSent && !res.destroyed) {

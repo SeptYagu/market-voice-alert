@@ -24,6 +24,8 @@ import { createOpeningAuctionBook, createViewedTencentAuctionBook, monitorAuctio
 import { createOpeningAuctionQuoteBook } from './services/openingAuctionQuote.js';
 import { createAuctionDirectory } from './services/auctionDirectory.js';
 import { createCachedAuctionLoader } from './services/cachedAuctionLoader.js';
+import { createHithinkPrivateApi, createHithinkOpeningDisplay } from './services/hithinkPrivateApi.js';
+import { createHithinkBoardDisplay } from './services/hithinkBoard.js';
 import { isFutureCode } from './futures/instrument.js';
 import { getFuturesSession } from './futures/session.js';
 import {
@@ -99,6 +101,7 @@ import { renderVoiceBar as renderVoiceBarView, updateVoiceHint as updateVoiceHin
 import { renderAlertBar as renderAlertBarView, updateAlertHint as updateAlertHintView } from './views/alertBarView.js';
 import { el } from './views/ui.js';
 import { createSettingsView } from './views/settingsView.js';
+import { renderHithinkPrivateView } from './views/hithinkPrivateView.js';
 import { renderHeaderView, updateThemeButton, updateMonitorAutoRefreshButton as updateMonitorAutoRefreshButtonView } from './views/headerView.js';
 import { renderToolbarView } from './views/toolbarView.js';
 import { createSearchSuggestController } from './controllers/searchSuggestController.js';
@@ -392,6 +395,23 @@ const state = {
 const privateAuctionBook = createOpeningAuctionBook();
 const viewedAuctionBook = createViewedTencentAuctionBook();
 const openingQuoteBook = createOpeningAuctionQuoteBook();
+const privateHithinkApi=createHithinkPrivateApi();
+const hithinkOpening=createHithinkOpeningDisplay(privateHithinkApi,{onChange:()=>{if(appRouter)refreshAuctionDisplays();}});
+const hithinkBoard=createHithinkBoardDisplay(privateHithinkApi,{onChange:day=>{
+  const root=limitUpCtrl.getRootEl();if(root&&state.limitUp.selectedDate===day)hithinkBoard.decorate(root,day,state.limitUp.items);
+}});
+let localAuctionMode=false,privateHithinkView=null,unsubscribeHithink=null;
+const auctionViewEnabled=()=>localAuctionMode||privateHithinkApi.authenticated();
+function enableLocalAuctionMode(){
+  if(localAuctionMode)return;
+  localAuctionMode=true;patchSettings({auctionViewEnabled:true});
+  renderTable();refreshAuctionData(true);applySharedQuoteSchedule();
+}
+function closeHithinkPage(){privateHithinkView?.destroy();privateHithinkView=null;}
+function refreshPrivateOpening(force=false){
+  if(!privateHithinkApi.authenticated()||!hasVerifiedTradeCalendar())return;
+  void hithinkOpening.refresh(state.watchList,{tradeDay:auctionDay(),active:state.autoRefreshEnabled,force});
+}
 let auctionStatus = '';
 let monitorAuctionDay = null;
 function setAuctionStatus(status) {
@@ -410,6 +430,7 @@ function auctionDay() {
   return monitorAuctionDate(new Date(),state.tradingDates,hasVerifiedTradeCalendar());
 }
 function auctionLookup(day = auctionDay()) {
+  if(!auctionViewEnabled())return undefined;
   const verified = hasVerifiedTradeCalendar();
   const now=new Date(),parts=getBeijingClockParts(now);
   const privateLookup = privateAuctionBook.lookupFor(day,state.tradingDates,verified);
@@ -421,6 +442,9 @@ function auctionLookup(day = auctionDay()) {
     if(privateRatio&&!privateRatio.reference)return privateRatio;
     const blockedReason=privateAuctionBook.referenceBlockReason(code,day,state.tradingDates,verified);
     if(blockedReason)return {blockedReason};
+    const ths=privateHithinkApi.authenticated()?hithinkOpening.lookup(code,day):null;
+    if(ths?.blockedReason||ths&&Number.isFinite(ths.value))return ths;
+    if(ths&&!hithinkOpening.failed())return ths;
     if(openingQuoteBook.blocksReference(code,day,state.tradingDates,verified))return {blockedReason:'conflicting-opening-snapshot'};
     // A licensed minute-reference file is still only a reference. It cannot
     // override a contradiction, stand in for a timely opening snapshot, or
@@ -429,12 +453,16 @@ function auctionLookup(day = auctionDay()) {
   };
 }
 function refreshAuctionDisplays() {
+  if(!auctionViewEnabled())return;
   updateWatchAuctionRatios(auctionLookup());
 }
 function onDisplayedIntraday(data,day) {
+  if(!auctionViewEnabled())return;
   if(viewedAuctionBook.observe(data,day)) refreshAuctionDisplays();
 }
 function refreshAuctionData(force = false) {
+  if(!auctionViewEnabled())return;
+  refreshPrivateOpening(force);
   const current=auctionDay(), day=current;
   if(monitorAuctionDay!==current) {monitorAuctionDay=current;updateWatchAuctionRatios(auctionLookup(current));}
   const priorIndex=hasVerifiedTradeCalendar()&&Array.isArray(state.tradingDates)?state.tradingDates.indexOf(day):-1;
@@ -446,18 +474,18 @@ function refreshAuctionData(force = false) {
   }
 }
 async function chooseAuctionDirectory() {
-  try { await auctionDirectory.attach(); refreshAuctionData(true); }
+  try { await auctionDirectory.attach(); enableLocalAuctionMode(); refreshAuctionData(true); }
   catch { setAuctionStatus('未连接私人竞价目录'); }
 }
 async function importPrivateAuctionFiles(files) {
   if(!files.length)return;
   try {
-    await auctionDirectory.importSelected(files); refreshAuctionDisplays();
+    await auctionDirectory.importSelected(files); enableLocalAuctionMode(); refreshAuctionDisplays();
     setAuctionStatus('已导入合法私人竞价资料，仅本页使用');
   } catch { setAuctionStatus('竞价档案无效、无私人分析许可或存在冲突'); }
 }
 async function clearPrivateAuctionFiles() {
-  await auctionDirectory.clear();refreshAuctionDisplays();
+  await auctionDirectory.clear();localAuctionMode=false;patchSettings({auctionViewEnabled:false});renderTable();refreshAuctionDisplays();applySharedQuoteSchedule();
 }
 
 function resolveInitialTradeDate(code, data) {
@@ -546,7 +574,12 @@ export const limitUpCtrl = createLimitUpController({
   refreshNow: () => refreshNow(),
   renderData: () => renderData(),
   isDataAutoRefreshAllowedNow: () => isDataAutoRefreshAllowedNow(),
-  preloadKlineForCodes: (codes) => preloadKlineForCodes(codes)
+  preloadKlineForCodes: (codes) => preloadKlineForCodes(codes),
+  onBoardRender:(root,lu)=>{
+    if(!privateHithinkApi.authenticated())return;
+    hithinkBoard.decorate(root,lu.selectedDate,lu.items??[]);
+    if(hasVerifiedTradeCalendar())void hithinkBoard.refresh(lu.selectedDate,lu.tradingDates??[],lu.items??[]);
+  }
 });
 
 export const momentumCtrl = createMomentumController({
@@ -561,7 +594,7 @@ export function renderMonitorPage(root) {
   if (!root) return;
   root.innerHTML = '';
   const settings = createSettingsView({status:auctionStatus, canChooseDirectory:typeof globalThis.showDirectoryPicker==='function',
-    onChoose:chooseAuctionDirectory,onImport:importPrivateAuctionFiles,onClear:clearPrivateAuctionFiles});
+    enabled:auctionViewEnabled(),onEnable:enableLocalAuctionMode,onChoose:chooseAuctionDirectory,onImport:importPrivateAuctionFiles,onClear:clearPrivateAuctionFiles});
   const header = renderHeaderView({
     currentTheme: getCurrentTheme(),
     onToggleTheme: handleToggleTheme,
@@ -957,6 +990,7 @@ export function handleExport(scope, format = 'csv') {
 }
 
 function handleRefreshNow() {
+  refreshPrivateOpening(true);
   refreshNow();
 }
 
@@ -1290,7 +1324,7 @@ function isExistingSharedQuoteAutoRefreshAllowedNow(allowed = isDataAutoRefreshA
   });
 }
 function openingQuoteWatchWindow(now=new Date()) {
-  return hasVerifiedTradeCalendar() && getMarketSession(now,state.tradingDates)==='opening-auction' &&
+  return auctionViewEnabled()&&hasVerifiedTradeCalendar() && getMarketSession(now,state.tradingDates)==='opening-auction' &&
     state.watchList.some(isAuctionStock);
 }
 function applySharedQuoteSchedule(allowed=isDataAutoRefreshAllowedNow(),visible=true) {
@@ -1304,6 +1338,7 @@ function selectScheduledQuoteRequest(codes) {
   return {codes:codes.filter(code=>watch.has(code)&&isAuctionStock(code)),openingOnly:true};
 }
 function observeOpeningQuotes(quotes) {
+  if(!auctionViewEnabled())return;
   const now=new Date(),watch = new Set(state.watchList), verified=hasVerifiedTradeCalendar();
   for(const q of quotes)if(watch.has(q.code))openingQuoteBook.observe(q,now,state.tradingDates,verified);
 }
@@ -1570,7 +1605,13 @@ const monitorCtrl = createMonitorController({
   getState: () => state,
   fetchQuotes, fetchKline,
   selectScheduledRequest:selectScheduledQuoteRequest,
-  fetchOpeningQuotes:fetchTencent,
+  fetchOpeningQuotes: async (codes,opts) => {
+    if(privateHithinkApi.authenticated()&&!hithinkOpening.failed()) {
+      await hithinkOpening.refresh(codes,{tradeDay:auctionDay(),active:state.autoRefreshEnabled});
+      return [];
+    }
+    return fetchTencent(codes,opts);
+  },
   onOpeningQuotes: (quotes,denial) => {
     if(denial)setAuctionStatus('竞价专用观察收到 HTTP '+denial+'，本交易日停止该取数；原行情不变');
     else if(quotes.length&&auctionStatus.startsWith('竞价专用观察收到 HTTP'))setAuctionStatus('盘前竞价观察已恢复');
@@ -1590,6 +1631,7 @@ const monitorCtrl = createMonitorController({
   },
   onRefresh: () => {
     updateWatchQuotes(state.quotes,auctionLookup());
+    refreshPrivateOpening();
     for (const item of state.momentum.items || []) if (state.quotes.has(item.code)) updateMomentumQuoteCells(item.code);
     applyLiveTicksToLimitUp();
   },
@@ -1680,6 +1722,15 @@ export function startApp(root) {
   }
   state.unsubKlineUpdated = onKlineUpdated(_onKlineUpdated);
   const settings = getSettings();
+  localAuctionMode=settings.auctionViewEnabled===true;
+  if(unsubscribeHithink)unsubscribeHithink();
+  unsubscribeHithink=privateHithinkApi.subscribe(({authenticated})=>{
+    if(!authenticated){hithinkOpening.clear();hithinkBoard.clear();if(limitUpCtrl.getRootEl())limitUpCtrl.render();}
+    if(appRouter){renderTable();refreshAuctionData(true);applyDataRefreshSchedule();}
+  });
+  // Only a returning owner requests session status on the existing monitor;
+  // anonymous public visits do not even check the private endpoint.
+  if(privateHithinkApi.known())void privateHithinkApi.status();
   state.refreshInterval = settings.refreshInterval || DEFAULT_REFRESH;
   state.watchList = getWatchList();
   state.voice = normalizeVoiceSettings(getVoiceSettings());
@@ -1704,6 +1755,7 @@ export function startApp(root) {
   appRouter = createHashRouter(
     {
       '#/': (r) => {
+        closeHithinkPage();
         stopLimitUpTimer();
         closeAllLimitUpCharts();
         // Race fix: an in-flight limitUpFetch() may resolve after this handler
@@ -1714,6 +1766,7 @@ export function startApp(root) {
         applyDataRefreshSchedule();
       },
       '#/limit-up': (r) => {
+        closeHithinkPage();
         if (searchSuggestCtrl) {
           searchSuggestCtrl.destroy();
           searchSuggestCtrl = null;
@@ -1723,6 +1776,14 @@ export function startApp(root) {
         limitUpCtrl.setRootEl(r);
         limitUpCtrl.render();
         limitUpFetch();
+        applyDataRefreshSchedule();
+      },
+      '#/hithink': (r) => {
+        closeHithinkPage();
+        if(searchSuggestCtrl){searchSuggestCtrl.destroy();searchSuggestCtrl=null;}
+        stopLimitUpTimer();limitUpCtrl.setRootEl(null);closeAllLimitUpCharts();closeAllCharts();closeAllMomentumCharts();
+        privateHithinkView=renderHithinkPrivateView({root:r,api:privateHithinkApi,
+          header:renderHeaderView({currentTheme:getCurrentTheme(),onToggleTheme:handleToggleTheme,route:'#/hithink'})});
         applyDataRefreshSchedule();
       }
     },
@@ -1734,6 +1795,7 @@ export function startApp(root) {
 }
 
 export function stopApp() {
+  closeHithinkPage();if(unsubscribeHithink){unsubscribeHithink();unsubscribeHithink=null;}hithinkOpening.clear();hithinkBoard.clear();
   if (searchSuggestCtrl) {
     searchSuggestCtrl.destroy();
     searchSuggestCtrl = null;

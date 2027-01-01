@@ -15,6 +15,7 @@ export function createSettingsView(auction = null) {
     controls.append(el('section', {class:'ctl-bar panel','aria-labelledby':'auction-data-title'},
       el('strong',{id:'auction-data-title'},'开盘竞价量比'),
       el('div',{class:'list-actions'},
+        el('button',{type:'button',hidden:!!auction.enabled,on:{click:()=>auction.onEnable?.()}},'启用本地竞价参考'),
         el('button',{type:'button',hidden: !auction.canChooseDirectory, on:{click:()=>auction.onChoose?.()}},'连接私人目录'),
         el('button',{type:'button',on:{click:()=>files.click()}},'导入私人日档案'),files,
         el('button',{type:'button',class:'btn-plain',on:{click:()=>auction.onClear?.()}},'清除私人资料')),

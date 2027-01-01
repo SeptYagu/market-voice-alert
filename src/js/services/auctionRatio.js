@@ -208,6 +208,16 @@ export function openingRatioDisplay(ratio) {
   if(ratio?.blockedReason==='previous-zero')return {text:'—',title:'上一交易日已确认开盘竞价无成交（0），量比无定义；不使用参考覆盖'};
   if(ratio?.blockedReason==='current-zero')return {text:'—',title:'当日已确认开盘竞价无成交（0），缺少同口径有效的昨日成交量'};
   if(ratio?.blockedReason==='conflicting-opening-snapshot')return {text:'—',title:'当日或上一交易日开盘成交快照互相矛盾；不从分钟参考补猜'};
+  if(ratio?.blockedReason==='hithink-conflict')return {text:'—',title:'同花顺金融数据 API 开盘终态快照互相矛盾；不从参考补猜'};
+  if(ratio?.phase?.startsWith('hithink-')) {
+    const virtual=ratio.phase==='hithink-indicative',confirmed=ratio.phase==='hithink-confirmed';
+    const value=Number.isFinite(ratio.value)?(virtual?'虚≈':confirmed?'':'≈')+ratio.value.toFixed(2):'—';
+    const details=['来源：同花顺金融数据 API',virtual?'实时竞价匹配参考，非真实成交':confirmed?'经确认的最终开盘成交':'供应商终态，独立成交/单位未核实'];
+    if(Number.isFinite(ratio.reportedVolume))details.push('供应商竞价量 '+ratio.reportedVolume+(ratio.volumeUnit?' '+ratio.volumeUnit:'（单位待核）'));
+    if(Number.isFinite(ratio.providerVolumeRatio))details.push('供应商量比 '+ratio.providerVolumeRatio+'（分母未核）');
+    details.push('本栏为同序列今日/上一真实交易日开盘量'+(confirmed?'':'参考')+'：'+ratio.day+' / '+(ratio.previousDay??'—'));
+    return {text:value,title:details.join('；')};
+  }
   if (!ratio || !Number.isFinite(ratio.value)) return {text:'—',title:'缺少两相邻交易日同口径开盘竞价量或昨日为零'};
   if(ratio.phase==='indicative'||ratio.phase==='preopen-snapshot') {
     const virtual=ratio.phase==='indicative';

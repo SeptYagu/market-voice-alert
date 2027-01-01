@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 import { setupApiMocks, stubWebSpeech, stubNotification } from './helpers.js';
 
+test.beforeEach(async({page})=>{await page.addInitScript(()=>localStorage.setItem('app_settings',JSON.stringify({auctionViewEnabled:true})));});
+
 test('opening auction ratios automatically reuse cache, never substitute quote volume ratio, and local licensed files take precedence',async({page})=>{
   await stubWebSpeech(page);await stubNotification(page);await setupApiMocks(page);
   await page.clock.install({time:new Date('2025-01-02T08:00:00Z')});

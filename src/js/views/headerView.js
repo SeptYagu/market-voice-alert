@@ -52,7 +52,7 @@ export function renderHeaderView({ currentTheme = 'warm', onToggleTheme, setting
   return el('header', { class: 'app-header' },
     el('h1', {}, el('span', { class: 'brand-mark' }, icon('pulse')), '股票期货监控助手'),
     el('nav', { class: 'app-nav', id: 'app-nav', 'aria-label': '主导航' },
-      link('#/', '监控'), link('#/limit-up', '涨停看板'), link('/logs.html', '运行日志')
+      link('#/', '监控'), link('#/limit-up', '涨停看板'), link('#/hithink','同花顺'), link('/logs.html', '运行日志')
     ),
     el('div', { class: 'header-actions' }, settingsButton, theme)
   );

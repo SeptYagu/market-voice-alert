@@ -36,7 +36,7 @@ test('private research CLI report is usable in a real browser including mobile a
 test('existing market monitor imports independently qualified private THS days and uses its own yesterday ratio, not supplier ratio',async({page})=>{
   await stubWebSpeech(page);await stubNotification(page);await setupApiMocks(page);
   await page.clock.install({time:new Date('2027-01-04T01:27:00Z')});
-  await page.addInitScript(()=>localStorage.setItem('stock_watch_list',JSON.stringify(['sh600519'])));
+  await page.addInitScript(()=>{localStorage.setItem('stock_watch_list',JSON.stringify(['sh600519']));localStorage.setItem('app_settings',JSON.stringify({auctionViewEnabled:true}));});
   const dates=['2026-12-30','2026-12-31','2027-01-04','2027-01-05'];
   await page.route('**/api/cache/calendar/trade-dates**',route=>route.fulfill({json:{ok:true,data:{dates,cachedOpeningReference:true}}}));
   await page.route('**/api/cache/intraday**',route=>{

@@ -88,7 +88,7 @@ export function renderRow(code, isActive, options = {}) {
   });
   const isFuture = q.type === 'future' || q.type === 'futures_global' || isFutureCode(code);
   const displayCode = isFuture ? code.toUpperCase() : code;
-  const auction = !isFuture && isAuctionStock(code) ? openingRatioDisplay(auctionLookup?.(code)) : null;
+  const auction = !isFuture && typeof auctionLookup==='function' && isAuctionStock(code) ? openingRatioDisplay(auctionLookup(code)) : null;
   const priceDecimals = Number.isInteger(q.priceDecimals) && q.priceDecimals >= 0
     ? q.priceDecimals
     : (isFuture && q.priceTick && q.priceTick < 0.01 ? 3 : 2);
@@ -261,9 +261,9 @@ export function updateWatchChartRow(code, options) {
   setInlineChart(row, options.expandedCodes.has(code) ? renderInlineChartRow(code, options) : null);
 }
 
-function buildWatchHead({ watchList, selectedSet, callbacks = {} }) {
+function buildWatchHead({ watchList, selectedSet, auctionLookup, callbacks = {} }) {
   const hasFuturesInList = watchList.some(isFutureCode);
-  const hasAuction = watchList.some(isAuctionStock);
+  const hasAuction = typeof auctionLookup==='function'&&watchList.some(isAuctionStock);
   const hasOtherStock = watchList.some(code => !isFutureCode(code) && !isAuctionStock(code));
   const ratioLabel = hasAuction ? '竞价量比' : '量比';
   const headerRatio = ratioLabel + (hasFuturesInList ? ' / 量' : hasAuction&&hasOtherStock ? ' / 量比' : '');
@@ -358,8 +358,9 @@ function setCellText(cell, value) {
 }
 
 function updateAuctionCell(code, cell, auctionLookup) {
-  if (!isAuctionStock(code) || !cell) return false;
-  const display = openingRatioDisplay(auctionLookup?.(code));
+  if (!isAuctionStock(code) || !cell || typeof auctionLookup!=='function') return false;
+  const display = openingRatioDisplay(auctionLookup(code));
+  if(cell.dataset.label!=='竞价量比')cell.dataset.label='竞价量比';
   setCellText(cell, display.text);
   if (cell.title !== display.title) cell.title = display.title;
   return true;
@@ -375,7 +376,14 @@ export function updateRowQuoteCells(code, q, row = document.querySelector(`#watc
   if (!row || row.cells.length < 9) return;
   const cells = row.cells;
   const auction = updateAuctionCell(code, cells[7], auctionLookup);
-  if (!q) return;
+  if (!q) {
+    // On logout/opt-out, never leave a licensed cell visible even if the
+    // ordinary quote for that row has not yet arrived.
+    if(!auction&&isAuctionStock(code)){
+      if(cells[7].dataset.label!=='量比')cells[7].dataset.label='量比';if(cells[7].title!=='量比')cells[7].title='量比';setCellText(cells[7],'-');
+    }
+    return;
+  }
   const stale = q.stale === true;
   if (row.classList.contains('stale') !== stale) {
     row.classList.toggle('stale', stale);
@@ -409,6 +417,11 @@ export function updateRowQuoteCells(code, q, row = document.querySelector(`#watc
   if (cells[4].className !== cls) cells[4].className = cls;
   if (cells[5].className !== cls) cells[5].className = cls;
   setCellText(cells[6], formatPriceWithPercent(q.open, q.openChangePercent));
-  if (!auction) setCellText(cells[7], isFuture ? (q.volume ? Math.round(q.volume).toLocaleString('en-US') : '-') : formatNumber(q.volumeRatio));
+  if (!auction) {
+    const label=isFuture?'成交量':'量比';
+    if(cells[7].dataset.label!==label)cells[7].dataset.label=label;
+    if(cells[7].title!==label)cells[7].title=label;
+    setCellText(cells[7], isFuture ? (q.volume ? Math.round(q.volume).toLocaleString('en-US') : '-') : formatNumber(q.volumeRatio));
+  }
   setCellText(cells[8], isFuture ? (q.openInterest ? `持仓 ${Math.round(q.openInterest).toLocaleString('en-US')}` : '-') : formatAmount(q.amount));
 }

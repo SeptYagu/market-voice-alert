@@ -120,7 +120,7 @@ export function createLimitUpController(appContext) {
     refreshNow,
     renderData,
     isDataAutoRefreshAllowedNow,
-    preloadKlineForCodes
+    preloadKlineForCodes, onBoardRender=()=>{}
   } = appContext;
 
   let limitUpRootEl = null;
@@ -151,6 +151,7 @@ export function createLimitUpController(appContext) {
       return false;
     }
     updateLimitUpStatusBar();
+    onBoardRender(limitUpRootEl,lu);
     return true;
   }
 
@@ -186,6 +187,7 @@ export function createLimitUpController(appContext) {
         mountLimitUpChart(code);
       }
     }
+    onBoardRender(limitUpRootEl,lu);
   }
 
   async function ensureLimitUpTradingDate(
