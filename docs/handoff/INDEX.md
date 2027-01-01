@@ -1,5 +1,7 @@
 # 交接文档索引 (Handoff Index)
 
+- [2027-01-01 同花顺正常应用接入](2027-01-01-hithink-normal-app-handoff.md)
+
 - [2027-01-01 同花顺私人网站接入](2027-01-01-hithink-private-runtime-handoff.md)
 
 - [2027-01-01 同花顺私人研究数据接入（隔离候选）](2027-01-01-hithink-private-data-handoff.md)

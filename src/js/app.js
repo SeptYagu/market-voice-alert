@@ -401,7 +401,7 @@ const hithinkBoard=createHithinkBoardDisplay(privateHithinkApi,{onChange:day=>{
   const root=limitUpCtrl.getRootEl();if(root&&state.limitUp.selectedDate===day)hithinkBoard.decorate(root,day,state.limitUp.items);
 }});
 let localAuctionMode=false,privateHithinkView=null,unsubscribeHithink=null;
-const auctionViewEnabled=()=>localAuctionMode||privateHithinkApi.authenticated();
+const auctionViewEnabled=()=>localAuctionMode||privateHithinkApi.enabled();
 function enableLocalAuctionMode(){
   if(localAuctionMode)return;
   localAuctionMode=true;patchSettings({auctionViewEnabled:true});
@@ -409,7 +409,7 @@ function enableLocalAuctionMode(){
 }
 function closeHithinkPage(){privateHithinkView?.destroy();privateHithinkView=null;}
 function refreshPrivateOpening(force=false){
-  if(!privateHithinkApi.authenticated()||!hasVerifiedTradeCalendar())return;
+  if(!privateHithinkApi.enabled()||!hasVerifiedTradeCalendar())return;
   void hithinkOpening.refresh(state.watchList,{tradeDay:auctionDay(),active:state.autoRefreshEnabled,force});
 }
 let auctionStatus = '';
@@ -442,7 +442,7 @@ function auctionLookup(day = auctionDay()) {
     if(privateRatio&&!privateRatio.reference)return privateRatio;
     const blockedReason=privateAuctionBook.referenceBlockReason(code,day,state.tradingDates,verified);
     if(blockedReason)return {blockedReason};
-    const ths=privateHithinkApi.authenticated()?hithinkOpening.lookup(code,day):null;
+    const ths=privateHithinkApi.enabled()?hithinkOpening.lookup(code,day):null;
     if(ths?.blockedReason||ths&&Number.isFinite(ths.value))return ths;
     if(ths&&!hithinkOpening.failed())return ths;
     if(openingQuoteBook.blocksReference(code,day,state.tradingDates,verified))return {blockedReason:'conflicting-opening-snapshot'};
@@ -576,7 +576,7 @@ export const limitUpCtrl = createLimitUpController({
   isDataAutoRefreshAllowedNow: () => isDataAutoRefreshAllowedNow(),
   preloadKlineForCodes: (codes) => preloadKlineForCodes(codes),
   onBoardRender:(root,lu)=>{
-    if(!privateHithinkApi.authenticated())return;
+    if(!privateHithinkApi.enabled())return;
     hithinkBoard.decorate(root,lu.selectedDate,lu.items??[]);
     if(hasVerifiedTradeCalendar())void hithinkBoard.refresh(lu.selectedDate,lu.tradingDates??[],lu.items??[]);
   }
@@ -1606,9 +1606,9 @@ const monitorCtrl = createMonitorController({
   fetchQuotes, fetchKline,
   selectScheduledRequest:selectScheduledQuoteRequest,
   fetchOpeningQuotes: async (codes,opts) => {
-    if(privateHithinkApi.authenticated()&&!hithinkOpening.failed()) {
+    if(privateHithinkApi.enabled()) {
       await hithinkOpening.refresh(codes,{tradeDay:auctionDay(),active:state.autoRefreshEnabled});
-      return [];
+      if(!hithinkOpening.failed())return [];
     }
     return fetchTencent(codes,opts);
   },
@@ -1724,13 +1724,12 @@ export function startApp(root) {
   const settings = getSettings();
   localAuctionMode=settings.auctionViewEnabled===true;
   if(unsubscribeHithink)unsubscribeHithink();
-  unsubscribeHithink=privateHithinkApi.subscribe(({authenticated})=>{
-    if(!authenticated){hithinkOpening.clear();hithinkBoard.clear();if(limitUpCtrl.getRootEl())limitUpCtrl.render();}
+  unsubscribeHithink=privateHithinkApi.subscribe(({enabled})=>{
+    if(!enabled){hithinkOpening.clear();hithinkBoard.clear();if(limitUpCtrl.getRootEl())limitUpCtrl.render();}
     if(appRouter){renderTable();refreshAuctionData(true);applyDataRefreshSchedule();}
   });
-  // Only a returning owner requests session status on the existing monitor;
-  // anonymous public visits do not even check the private endpoint.
-  if(privateHithinkApi.known())void privateHithinkApi.status();
+  // One normal source-availability check; no owner login or session.
+  void privateHithinkApi.status();
   state.refreshInterval = settings.refreshInterval || DEFAULT_REFRESH;
   state.watchList = getWatchList();
   state.voice = normalizeVoiceSettings(getVoiceSettings());

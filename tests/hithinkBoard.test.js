@@ -1,5 +1,5 @@
 import { boardFieldMigration, createHithinkBoardDisplay } from '../src/js/services/hithinkBoard.js';
-QUnit.module('Private THS existing limit-up board field migration');
+QUnit.module('THS existing limit-up board field migration');
 QUnit.test('only same-day same-pool equivalent fields or missing fields migrate, causes stay distinct',assert=>{
   const old={code:'sh600519',source:'aktools-limitUp',limitUpCount:2,reason:'旧上榜原因'};
   const row={code:old.code,kind:'limitUp',count:2,breakCount:null,amount:null,cause:'供应商涨停原因'};
@@ -9,12 +9,12 @@ QUnit.test('only same-day same-pool equivalent fields or missing fields migrate,
   const broken=boardFieldMigration({code:old.code,source:'aktools-broken',breakCount:null,amount:0},{code:old.code,kind:'broken',breakCount:0,amount:1000});
   assert.ok(broken[0].eligible);assert.notOk(broken[1].eligible);
 });
-QUnit.test('actual board DOM consumes authorized matching fields, preserves legacy causes/sort and restores on logout; no holiday or anonymous request',async assert=>{
+QUnit.test('actual board DOM consumes authorized matching fields, preserves legacy causes/sort and restores when disabled; no holiday or unavailable-source request',async assert=>{
   const day='2027-01-04',dates=['2026-12-31',day,'2027-01-05'];
   let active=false,now=new Date(day+'T15:10:00+08:00'),calls=0;const root=document.createElement('section');
   root.innerHTML='<table><tbody><tr data-code="sh600519"><td data-field="count">2 板</td><td data-field="reason" title="旧解读">旧上榜原因</td></tr></tbody></table>';document.body.append(root);
   const old=[{code:'sh600519',source:'aktools-limitUp',limitUpCount:2}];
-  const api={authenticated:()=>active,generation:()=>0,query:async(endpoint,params)=>{
+  const api={enabled:()=>active,generation:()=>0,query:async(endpoint,params)=>{
     calls++;assert.strictEqual(params.date_ms,String(Date.parse(day+'T00:00:00+08:00')));
     return {ok:true,result:{provider:'同花顺金融数据 API',endpoint,query:{...params},data:{pagination:{page:1},item:endpoint.endsWith('limit-up-pool')?[{thscode:'600519.SH',continue_day_cnt:2,limit_up_reason:'新增原因'}]:[]}}};
   }};

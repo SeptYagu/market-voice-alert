@@ -22,7 +22,7 @@ function compact(row,rightsRef){
 }
 const equal=(a,b)=>a.price===b.price&&a.volume===b.volume&&a.amount===b.amount;
 export function createHithinkOpeningStore({directory,rightsRef}={}){
-  if(typeof directory!=='string'||!isAbsolute(directory)||!id.test(rightsRef??''))throw new Error('private archive authorization and absolute directory required');
+  if(typeof directory!=='string'||!isAbsolute(directory)||!id.test(rightsRef??''))throw new Error('private archive source reference and absolute directory required');
   let checked=false;
   const pathFor=(day,thscode,conflict=false)=>{
     if(!date.test(day??'')||!code.test(thscode??''))throw new Error('invalid archive identity');
@@ -46,7 +46,7 @@ export function createHithinkOpeningStore({directory,rightsRef}={}){
     if(!old){
       try{await writePrivateFile(pathFor(row.tradeDate,row.thscode),JSON.stringify(row)+'\n');return;}
       catch(e){
-        // Concurrent owner requests are normally coalesced. If another writer
+        // Concurrent application requests are normally coalesced. If another writer
         // won the exclusive target, read the saved record and compare safely.
         if(!/already exists|EEXIST/.test(String(e?.message)))throw e;
         return save(raw);

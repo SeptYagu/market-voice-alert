@@ -120,15 +120,15 @@ function signedDownloadUrl(raw,expiresAt,now) {
 }
 
 export function createHithinkClient({
-  apiKey, maxRequestsPerDay, minIntervalMs, timeoutMs=15000, maxJsonBytes=32*1024*1024,
+  apiKey, maxRequestsPerDay=null, minIntervalMs=0, timeoutMs=15000, maxJsonBytes=32*1024*1024,
   fetchImpl=globalThis.fetch, now=Date.now, sleep=ms=>new Promise(r=>setTimeout(r,ms))
 }={}) {
   if(typeof apiKey!=='string'||!apiKey.trim()||hasControl(apiKey,true))throw fail('private API key not configured');
-  // Account-specific limits must be configured from the authorized account,
-  // not inferred from the free docs. Serial requests never burst.
-  if(!Number.isSafeInteger(maxRequestsPerDay)||maxRequestsPerDay<1||!Number.isSafeInteger(minIntervalMs)||minIntervalMs<250||
+  // Optional explicitly known account limits (CLI). The application follows
+  // the provider's actual 429 signals instead of inventing quota/rate values.
+  if((maxRequestsPerDay!==null&&(!Number.isSafeInteger(maxRequestsPerDay)||maxRequestsPerDay<1))||!Number.isSafeInteger(minIntervalMs)||minIntervalMs<0||
      !Number.isSafeInteger(timeoutMs)||timeoutMs<1000||!Number.isSafeInteger(maxJsonBytes)||maxJsonBytes<1024)throw fail('verified account request limits required');
-  let currentDay=null,count=0,lastStart=-Infinity,blockedUntil=0,dailyBlocked=null,authBlocked=false,tail=Promise.resolve();
+  let currentDay=null,count=0,lastStart=-Infinity,blockedUntil=0,dailyBlocked=null,authBlocked=false,tail=Promise.resolve(),backoffMs=1000;
   const denied=new Set();
   const enqueue=fn=>{const p=tail.then(fn);tail=p.catch(()=>{});return p;};
   function inspectLimits(t,path) {
@@ -136,8 +136,8 @@ export function createHithinkClient({
     if(currentDay!==day){currentDay=day;count=0;}
     if(authBlocked)throw fail('authentication stopped');
     if(denied.has(path))throw fail('endpoint permission stopped');
-    if(dailyBlocked===day||count>=maxRequestsPerDay)throw fail('daily request budget stopped');
-    if(t<blockedUntil)throw fail('rate-limit cooldown');
+    if(dailyBlocked===day||(maxRequestsPerDay!==null&&count>=maxRequestsPerDay))throw fail('daily request budget stopped',{status:429,code:4001});
+    if(t<blockedUntil)throw fail('rate-limit cooldown',{status:429,code:4001});
   }
   async function requestPrepared(prepared) {
     const path=prepared.contract.path;
@@ -161,12 +161,14 @@ export function createHithinkClient({
       else{
         const retry=response.headers?.get('retry-after');
         const retryAt=retry&&/^\d+$/.test(retry)?now()+Number(retry)*1000:Date.parse(retry);
-        blockedUntil=Math.max(now()+60000,Number.isFinite(retryAt)?retryAt:0);
+        blockedUntil=Number.isFinite(retryAt)&&retryAt>now()?retryAt:now()+backoffMs;
+        backoffMs=Math.min(backoffMs*2,60000);
       }
       throw fail(body?.message==='daily_limited'?'daily limit reached':'rate limited',details);
     }
     if(response.status!==200||code!==0||!plain(body)||!own(body,'data'))throw fail('provider refused or invalid envelope',details);
     if(body.data===null||typeof body.data!=='object')throw fail('missing provider data',details);
+    backoffMs=1000;
     return {provider:THS_SOURCE,endpoint:path,query:prepared.params,requestId:id,requestedAt,receivedAt:now(),data:body.data};
   }
   function query(path,params) {

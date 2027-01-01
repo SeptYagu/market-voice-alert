@@ -17,7 +17,7 @@ const usage=`Private, operator-run research only:
   npm run ths:data -- compare-daily --input /private/normalized-and-legacy.json --out /private/acceptance.json
   npm run ths:data -- report --input /private/result.json --out /private/report.html
   npm run ths:data -- backtest --input /private/research-config.json --out /private/result.json
-Credentials only from HITHINK_FINANCE_API_KEY (trusted host Secret); query/dump require actual account HITHINK_FINANCE_DAILY_LIMIT and HITHINK_FINANCE_MIN_INTERVAL_MS and verified HITHINK_PRIVATE_DATA_RIGHTS_REF. No default API key, anonymous proxy, automatic retry, live production attachment or trading. Outputs must be in an existing user-private directory outside Git.`;
+Credentials only from HITHINK_FINANCE_API_KEY (trusted host Secret); query/dump use the actual provider limits. Optional verified account HITHINK_FINANCE_DAILY_LIMIT and HITHINK_FINANCE_MIN_INTERVAL_MS can be supplied for a private research run. No default API key, automatic retry or trading. Outputs must be in an existing user-private directory outside Git.`;
 function parse(argv){
   const [command='help',...rest]=argv;let path=null;const opts={},params={};
   for(let i=0;i<rest.length;i++){
@@ -39,9 +39,9 @@ function parse(argv){
   return {command,path,opts,params};
 }
 function privateClient(){
-  if(!/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,95}$/.test(process.env.HITHINK_PRIVATE_DATA_RIGHTS_REF??''))throw new Error('Confirm account/private-analysis data rights first.');
   return createHithinkClient({apiKey:process.env.HITHINK_FINANCE_API_KEY,
-    maxRequestsPerDay:Number(process.env.HITHINK_FINANCE_DAILY_LIMIT),minIntervalMs:Number(process.env.HITHINK_FINANCE_MIN_INTERVAL_MS)});
+    maxRequestsPerDay:process.env.HITHINK_FINANCE_DAILY_LIMIT?Number(process.env.HITHINK_FINANCE_DAILY_LIMIT):null,
+    minIntervalMs:process.env.HITHINK_FINANCE_MIN_INTERVAL_MS?Number(process.env.HITHINK_FINANCE_MIN_INTERVAL_MS):0});
 }
 function normalized(result,context){
   const p=result.endpoint;

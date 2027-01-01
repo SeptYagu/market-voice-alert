@@ -23,7 +23,7 @@ const SHORTCUTS = [
   ['历史日K','/api/a-share/prices/historical'],
   ['基金回测','/api/fund/backtest/result']
 ];
-const errorText = status => status === 401 || status === 403 ? '认证或访问受限，请检查所有者会话与数据权限。' :
+const errorText = status => status === 401 || status === 403 ? '数据访问受限，请检查服务配置与数据权限。' :
   status === 429 ? '请求受限，请稍后手动再试。本页不会自动重试。' :
     status === 400 || status === 422 ? '请求参数不符合契约，请核对后手动再试。' :
       '操作未成功，请检查服务配置或稍后手动再试。';
@@ -36,8 +36,7 @@ export function createHithinkPrivateViewApi(fetchImpl = globalThis.fetch) {
     if(!response.ok)return {ok:false,statusCode:response.status};
     try{return await response.json();}catch{return {ok:false,statusCode:502};}
   }
-  return {status:()=>request('status'),catalog:()=>request('catalog'),login:token=>request('login',{token}),
-    logout:()=>request('logout',{}),query:(endpoint,params)=>request('query',{endpoint,params})};
+  return {status:()=>request('status'),catalog:()=>request('catalog'),query:(endpoint,params)=>request('query',{endpoint,params})};
 }
 
 function compact(value, depth=0) {
@@ -122,60 +121,33 @@ function inputFor(p,index){
 
 export function renderHithinkPrivateView({root,header=null,api=createHithinkPrivateViewApi()}={}){
   const page=el('main',{class:'market-content',id:'hithink-private-view'});
-  const state=el('p',{role:'status','aria-live':'polite',id:'ths-private-status'},'正在检查私人会话…');
+  const state=el('p',{role:'status','aria-live':'polite',id:'ths-private-status'},'正在检查同花顺连接…');
   const controls=el('div',{id:'ths-private-controls'});
   const results=el('section',{class:'panel ctl-bar',id:'ths-private-results','aria-label':'同花顺查询结果'});
   page.append(el('section',{class:'panel ctl-bar','aria-labelledby':'ths-private-title'},
-    el('h2',{id:'ths-private-title'},'同花顺金融数据 · 私人研究'),state,controls),results);
+    el('h2',{id:'ths-private-title'},'同花顺金融数据'),state,controls),results);
   root.replaceChildren(...(header?[header]:[]),page);
-  let alive=true,generation=0,queryGeneration=0,tokenField=null;
+  let alive=true,generation=0,queryGeneration=0;
   const current=()=>alive&&page.parentNode===root;
   const say=s=>{if(current())state.textContent=s;};
   const error=r=>errorText(r?.statusCode??r?.status);
   const invalidate=()=>{queryGeneration++;results.replaceChildren();};
-  const clearToken=()=>{if(tokenField)tokenField.value='';tokenField=null;};
-
-  function showLogin(){
-    invalidate();clearToken();
-    tokenField=el('input',{type:'password',id:'ths-private-token',required:true,autocomplete:'current-password',maxlength:'512'});
-    const field=tokenField,button=el('button',{type:'submit',class:'btn-primary'},'连接私人数据');
-    const form=el('form',{class:'toolbar-controls',on:{submit:async event=>{
-      event.preventDefault();
-      if(button.disabled||!current())return;
-      const token=field.value;field.value='';
-      if(!token)return;
-      button.disabled=true;say('正在验证所有者会话…');
-      const job=++generation;
-      try{
-        const r=await api.login(token);
-        if(!current()||job!==generation)return;
-        if(r?.ok===false){say(error(r));button.disabled=false;return;}
-        await refreshSession();
-      }catch{if(current()&&job===generation){say(errorText());button.disabled=false;}}
-    }}},el('label',{for:field.id},'所有者访问凭据'),field,button);
-    controls.replaceChildren(el('p',{},'仅授权所有者可用。请输入管理员安全提供的私人访问凭据，不是同花顺 API Key。'),form);
-    say('未登录私人数据服务。公开行情继续使用原数据源。');
-  }
   function showUnavailable(){
-    invalidate();clearToken();
-    controls.replaceChildren(el('p',{},'私人同花顺入口尚未启用，请由运营者在既有服务端安全配置。公开行情不受影响。'));
-    say('未配置私人数据服务。');
+    invalidate();
+    controls.replaceChildren(el('p',{},'同花顺数据暂未启用，原行情服务不受影响。'));
+    say('未配置同花顺数据服务。');
   }
-  async function refreshSession(){
-    const job=++generation;invalidate();clearToken();
+  async function refreshCatalog(){
+    const job=++generation;invalidate();
     try{
-      const session=await api.status();
+      const status=await api.status();
       if(!current()||job!==generation)return;
-      if(session?.ok===false){say(error(session));return;}
-      if(!session?.enabled){showUnavailable();return;}
-      if(!session.authenticated){showLogin();return;}
-      say('私人会话已连接，正在读取接口目录…');controls.replaceChildren();
+      if(status?.ok===false){say(error(status));return;}
+      if(!status?.enabled){showUnavailable();return;}
+      say('已连接，正在读取接口目录…');controls.replaceChildren();
       const catalog=await api.catalog();
       if(!current()||job!==generation)return;
-      if(!Array.isArray(catalog?.endpoints)){
-        if(catalog?.statusCode===401||catalog?.statusCode===403){showLogin();return;}
-        say(error(catalog));return;
-      }
+      if(!Array.isArray(catalog?.endpoints)){say(error(catalog));return;}
       showCatalog(catalog.endpoints);
     }catch{if(current()&&job===generation){say(errorText());controls.replaceChildren();}}
   }
@@ -218,30 +190,20 @@ export function renderHithinkPrivateView({root,header=null,api=createHithinkPriv
       try{
         const r=await api.query(endpoint,params);
         if(!current()||job!==queryGeneration)return;
-        if(!r?.ok||!r.result){formStatus.textContent=error(r);if(r?.statusCode===401)await refreshSession();return;}
+        if(!r?.ok||!r.result){formStatus.textContent=error(r);return;}
         formStatus.textContent='查询完成。';showResult(results,r.result,r.cached);
       }catch{if(current()&&job===queryGeneration)formStatus.textContent=errorText();}
       finally{if(current()&&job===queryGeneration)submit.disabled=false;}
     }}},el('div',{class:'toolbar-controls','aria-label':'按领域选择接口'},
       el('label',{for:domainSelect.id},'领域'),domainSelect,el('label',{for:endpointSelect.id},'接口'),endpointSelect),parameters,submit,formStatus);
-    const logout=el('button',{type:'button',id:'ths-private-logout',class:'btn-plain',on:{click:async()=>{
-      if(logout.disabled)return;
-      logout.disabled=true;invalidate();submit.disabled=true;const job=++generation;
-      try{
-        const r=await api.logout();
-        if(!current()||job!==generation)return;
-        if(r?.ok===false){say(error(r));logout.disabled=false;submit.disabled=false;return;}
-        await refreshSession();
-      }catch{if(current()&&job===generation){say(errorText());logout.disabled=false;submit.disabled=false;}}
-    }}},'退出私人会话');
     const quick=el('div',{class:'list-actions','aria-label':'常用接口'},...SHORTCUTS.filter(([,path])=>byPath.has(path)).map(([label,path])=>
       el('button',{type:'button','data-endpoint':path,on:{click:()=>{const e=byPath.get(path);setDomain(e.domain||'其他',path);}}},label)));
-    controls.replaceChildren(logout,el('p',{},'来源：'+SOURCE+'。按需查询仅对授权所有者开放，不自动扫市场或追加分页。'),
+    controls.replaceChildren(el('p',{},'来源：'+SOURCE+'。按需查询，不自动扫市场或追加分页。'),
       el('h3',{},'常用数据'),quick,form);
     if(endpoints.length){const e=byPath.get('/api/a-share/prices/snapshot')||endpoints[0];setDomain(e.domain||'其他',e.path);}
     else{submit.disabled=true;formStatus.textContent='本次目录无可用公开接口。';}
-    say('私人会话已连接 · '+endpoints.length+' 个按需接口。');
+    say('已连接 · '+endpoints.length+' 个按需接口。');
   }
-  const ready=refreshSession();
-  return {ready,destroy(){alive=false;generation++;queryGeneration++;clearToken();results.replaceChildren();controls.replaceChildren();}};
+  const ready=refreshCatalog();
+  return {ready,destroy(){alive=false;generation++;queryGeneration++;results.replaceChildren();controls.replaceChildren();}};
 }

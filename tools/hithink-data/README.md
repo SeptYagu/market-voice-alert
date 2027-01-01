@@ -7,7 +7,7 @@
 ## 账号/入口（先验真，不要把 Key 发到对话、Git、浏览器）
 
 1. 在官方 [API Key 管理页](https://fuyao.aicubes.cn/admin/) 使用自己的账号完成授权，核对普通公开端点权限、秒/日限额、允许私用保存、网站展示/转发范围。优先复用已有授权而非多签发。用户仅应通过可信宿主 Secret 安全配置 `HITHINK_FINANCE_API_KEY`；本工具不自动读浏览器、用户文件或签发凭据。
-2. 按实际账户提供 `HITHINK_FINANCE_DAILY_LIMIT` 与 `HITHINK_FINANCE_MIN_INTERVAL_MS`（最小250ms的本地串行保护，不代表官方账户允许4次/秒），`HITHINK_PRIVATE_DATA_RIGHTS_REF` 保存已核实的自用授权编号/引用。每个进程有界预算，不宣称掌握整个账号当日余量；HTTP429/4001停止或冷却，明日限额禁止同进程重试；401/403停止，2004能力停用，3002缺数据，不换域名绕行。
+2. 实际账号权限及限额由官方返回。可选填写已知真实账户的 `HITHINK_FINANCE_DAILY_LIMIT` 与 `HITHINK_FINANCE_MIN_INTERVAL_MS` 用于专门研究任务；正常网站接入不需要这些附加变量。HTTP429/4001秒限退避、日限至次日停止，401/403停止，2004能力停用，3002缺数据，不换域名绕行。
 3. 先普通一次单证券验证 HTTP200、业务 code=0、身份和源时间，再确认真实行情单位和许可。此任务没有 Key、真实行情请求或账户限额证据。
 4. 输出须为独立、所有者私有的目录（POSIX 0700、文件 0600，不可在 Git 项目/缓存或公开站目录），不覆盖已有文件。Windows 需操作者另行核验 ACL；本轮未做 Windows 现场验收。签名下载URL只留进程内，固定 HTTPS S3 校验、无原 Key 转发、无 URL 输出或重试。真实S3域、Parquet schema/完整实际数据仍待授权验证（合成文件仅验证 framing、长度及无覆盖）。
 

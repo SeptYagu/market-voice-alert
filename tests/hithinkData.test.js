@@ -83,7 +83,7 @@ QUnit.test('reject forbidden parameters, client-only periods, batch overflow, no
   assert.throws(()=>prepareHithinkRequest('/api/a-share/prices/historical',{thscode:'600519.SH',interval:'1m',start:0,end:1}),/interval/);
   assert.throws(()=>prepareHithinkRequest('/api/meta/tickers/search',{q:'x',limit:51}),/limit/);
   assert.ok(prepareHithinkRequest('/api/fund/market/snapshot',{thscode:'510300.SH,161725.SZ'}));
-  assert.throws(()=>createHithinkClient({apiKey:fixtureKey}),/account request limits/);
+  assert.strictEqual(createHithinkClient({apiKey:fixtureKey}).status().limit,null,'no invented daily request budget');
   assert.throws(()=>createHithinkClient({apiKey:'',maxRequestsPerDay:1,minIntervalMs:1000}),/not configured/);
 });
 QUnit.test('private transport denial and limits stop; no retries, no secret/error leakage, next-day reset',async assert=>{
@@ -108,6 +108,18 @@ QUnit.test('private transport denial and limits stop; no retries, no secret/erro
   await scoped.query('/api/a-share/calendar/trading-days',{});assert.strictEqual(partial,2);
   const limited=client(async()=>envelope({item:[]}),fakeClock(),{maxRequestsPerDay:1});
   await limited.query(path,q);await assert.rejects(limited.query(path,q),/budget stopped/);
+});
+QUnit.test('ordinary app client has no invented daily count or minimum interval, and honors provider cooldown',async assert=>{
+  const clock=fakeClock();let calls=0,denied=false;
+  const c=createHithinkClient({apiKey:fixtureKey,now:clock.now,sleep:clock.sleep,fetchImpl:async()=>{
+    calls++;return denied?new Response(JSON.stringify({code:4001,message:'rate_limited',data:null}),{status:429}):envelope({item:[]});
+  }});
+  const path='/api/meta/tickers/search',query={q:'600519.SH'},at=clock.now();
+  for(let i=0;i<125;i++)await c.query(path,query);
+  assert.strictEqual(calls,125);assert.strictEqual(clock.now(),at,'no assumed provider interval');
+  denied=true;await assert.rejects(c.query(path,query),/rate limited/);
+  await assert.rejects(c.query(path,query),/cooldown/);assert.strictEqual(calls,126);
+  clock.advance(1000);denied=false;await c.query(path,query);assert.strictEqual(calls,127);
 });
 QUnit.test('invalid, null and overlarge response are refused, proper null values preserved',async assert=>{
   const path='/api/meta/tickers/search',q={q:'x'};

@@ -51,7 +51,7 @@ export function createHithinkBoardDisplay(api,{clock=()=>new Date(),onChange=()=
   }
   function decorate(root,day,oldItems){
     restore();
-    if(!root||!api.authenticated()||!byDate.has(day))return;
+    if(!root||!api.enabled()||!byDate.has(day))return;
     const map=byDate.get(day),oldMap=new Map(oldItems.map(x=>[x.code,x]));
     for(const tr of root.querySelectorAll('tr[data-code]')){
       const code=tr.dataset.code,old=oldMap.get(code);
@@ -75,19 +75,19 @@ export function createHithinkBoardDisplay(api,{clock=()=>new Date(),onChange=()=
     }
   }
   async function refresh(day,verifiedDates,oldItems){
-    if(!api.authenticated()||pending||attempted.has(day)||!datePattern.test(day??'')||!verifiedDates.includes(day)||!oldItems.length)return;
+    if(!api.enabled()||pending||attempted.has(day)||!datePattern.test(day??'')||!verifiedDates.includes(day)||!oldItems.length)return;
     const at=clock().getTime(),today=getBeijingDate(new Date(at));
     // No new automatic holiday research or live mixed-time board overlays.
     if(!verifiedDates.includes(today)||day>today||(day===today&&at<Date.parse(day+'T15:05:00+08:00')))return;
-    pending=true;attempted.add(day);const seq=generation,authGen=api.generation(),rows=[];
+    pending=true;attempted.add(day);const seq=generation,sourceGen=api.generation(),rows=[];
     try{
       for(const [kind,path] of groups){
         const r=await api.query('/api/a-share/special-data/'+path,{date_ms:String(Date.parse(day+'T00:00:00+08:00')),page:1,size:200});
-        if(seq!==generation||authGen!==api.generation()||!api.authenticated())return;
+        if(seq!==generation||sourceGen!==api.generation()||!api.enabled())return;
         if(!r?.ok){if(r?.statusCode===429||r?.statusCode===401||r?.statusCode===403)break;continue;}
         rows.push(...parsePool(r,kind,day));
       }
-      if(seq===generation&&api.authenticated()){
+      if(seq===generation&&api.enabled()){
         const map=new Map(rows.map(r=>[r.code+'|'+r.kind,r]));
         byDate.set(day,map);while(byDate.size>5)byDate.delete(byDate.keys().next().value);
         onChange(day);
