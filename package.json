@@ -25,7 +25,8 @@
     "auction:archive": "node scripts/auction-archive.mjs",
     "data:catalog": "python -B tools/a-stock-data/catalog.py",
     "data:query": "python -B tools/a-stock-data/query.py",
-    "test:data-catalog": "python -B tools/a-stock-data/test_catalog.py"
+    "test:data-catalog": "python -B tools/a-stock-data/test_catalog.py",
+    "ths:data": "node scripts/hithink-data.mjs"
   },
   "dependencies": {
     "lightweight-charts": "^5.4.0"

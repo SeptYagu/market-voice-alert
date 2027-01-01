@@ -1,5 +1,7 @@
 # 交接文档索引 (Handoff Index)
 
+- [2027-01-01 同花顺私人研究数据接入（隔离候选）](2027-01-01-hithink-private-data-handoff.md)
+
 - [2026-12-31 盘前开盘竞价量比（隔离待真市场验收）](2026-12-31-preopen-opening-auction-quote-handoff.md)
 
 - [2026-12-31 开盘竞价量比与106项按需能力组合（候选）](2026-12-31-opening-auction-catalog-combined-handoff.md)
