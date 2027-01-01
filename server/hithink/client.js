@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 import { validatePrivateOutput } from './privateFiles.js';
 
 export const THS_ORIGIN = 'https://fuyao.aicubes.cn';
-export const THS_SOURCE = '同花顺金融数据';
+export const THS_SOURCE = '同花顺金融数据 API';
 const catalog = JSON.parse(readFileSync(new URL('../../tools/hithink-data/catalog.json', import.meta.url), 'utf8'));
 const byPath = new Map(catalog.endpoints.map(e => [e.path, e]));
 const DAY = 86400000;

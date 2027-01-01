@@ -117,7 +117,8 @@ export function createOpeningAuctionBook() {
         // inconsistent estimate. Zero numerator is a real ratio of zero.
         if (b.volume === 0) return null;
         const value = a.volume / b.volume;
-        return Number.isFinite(value) ? { value, reference:false, day, previousDay:current.prev } : null;
+        return Number.isFinite(value) ? { value, reference:false, day, previousDay:current.prev,
+          ...(a.providerId==='hithink-opening-v1'?{sourceLabel:'同花顺金融数据 API'}:{}) } : null;
       }
       const ar = current.reference.get(code), br = previous.reference.get(code);
       if (!compatible(ar,br) || br.volume <= 0 || b?.status === 'no-execution' || a?.status === 'no-execution') return null;
@@ -217,6 +218,7 @@ export function openingRatioDisplay(ratio) {
   return {
     text:(ratio.reference?'≈':'') + ratio.value.toFixed(2),
     title:(ratio.reference?'首分钟开盘竞价参考量比（非精确成交）：':'已确认开盘竞价量比：') +
-      ratio.day + ' / ' + ratio.previousDay
+      ratio.day + ' / ' + ratio.previousDay +
+      (ratio.sourceLabel==='同花顺金融数据 API'?'；来源：同花顺金融数据 API；按两相邻真实交易日开盘竞价成交量自行计算':'')
   };
 }

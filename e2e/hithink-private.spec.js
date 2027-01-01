@@ -20,6 +20,7 @@ test('private research CLI report is usable in a real browser including mobile a
     const seen=[];page.on('request',r=>{if(/^https?:/.test(r.url()))seen.push(r.url());});
     await page.goto(pathToFileURL(out).href);
     await expect(page.getByRole('heading',{name:'同花顺金融数据 · 私人研究'})).toBeVisible();
+    await expect(page.locator('.meta')).toContainText('同花顺金融数据 API');
     await expect(page.getByRole('row')).toHaveCount(3);
     await expect(page.getByText('Synthetic <img src=x onerror=alert(1)>',{exact:true})).toBeVisible();
     await expect(page.locator('img')).toHaveCount(0);
@@ -58,6 +59,6 @@ test('existing market monitor imports independently qualified private THS days a
   const ratio=page.locator('tr[data-code="sh600519"] [data-field="volume"]');
   await expect(ratio).toHaveText('—');
   await page.locator('#auction-import-files').setInputFiles(records.map(doc=>({name:doc.tradeDate+'.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(doc))})));
-  await expect(ratio).toHaveText('2.50');await expect(ratio).toHaveAttribute('title',/已确认开盘竞价量比/);
+  await expect(ratio).toHaveText('2.50');await expect(ratio).toHaveAttribute('title',/已确认开盘竞价量比.*来源：同花顺金融数据 API.*自行计算/);
   expect(await page.evaluate(()=>performance.getEntriesByType('resource').filter(r=>r.name.includes('aicubes.cn')).length)).toBe(0);
 });
